@@ -67,7 +67,7 @@ curl -N -X POST http://localhost:8000/query \
 配好 `.env` 后：
 
 ```bash
-docker compose -f deploy/docker-compose.yml up -d   # 只需 Qdrant/Postgres/Neo4j/MinIO/Redis
+docker compose -f deploy/docker-compose.yml up -d   # 只需 Qdrant/Postgres/Neo4j/RustFS/Redis
 export SL_USE_REAL_ADAPTERS=1
 export SL_USE_DB=1          # 用户/订阅/用量/订单 存 Postgres（启动自动建表）
 export SL_CACHE_ENABLED=1   # 开启 Redis 缓存 embedding
@@ -95,7 +95,7 @@ docker compose -f deploy/docker-compose.yml ps     # 五个服务都 Up
 | PostgreSQL 16 | 5432 | `psql postgresql://scholarlens:scholarlens@localhost:5432/scholarlens` |
 | Qdrant | 6333 (HTTP) / 6334 (gRPC) | http://localhost:6333/dashboard |
 | Neo4j 5 | 7687 (bolt) / 7474 (HTTP) | http://localhost:7474 （neo4j / scholarlens） |
-| MinIO | 9000 (API) / 9001 (控制台) | http://localhost:9001 （minioadmin / minioadmin） |
+| RustFS（S3 兼容，替代 MinIO） | 9000 (API) / 9001 (控制台) | http://localhost:9001 （minioadmin / minioadmin） |
 | Redis 7 | 6379 | `redis-cli ping` → PONG |
 
 ### B2. 配置 `.env`

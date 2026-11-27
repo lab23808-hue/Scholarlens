@@ -51,7 +51,8 @@ class Block(BaseModel):
     caption: str | None = None  # 表格 / 图的标题
     label: str | None = None  # 元素编号，如 "Table 1" / "Figure 2" / "Eq. 3"
     label_no: int | None = None  # 编号里的数字，用于「表 3」这类按编号直取
-    img_paths: list[str] = Field(default_factory=list)  # MinerU 压缩包内的截图路径；多子图的图有多张
+    # MinerU 压缩包内的截图路径；多子图的图有多张
+    img_paths: list[str] = Field(default_factory=list)
     sub_captions: list[str] = Field(default_factory=list)  # 子图小标题，如 "(a) RoPE"
 
 

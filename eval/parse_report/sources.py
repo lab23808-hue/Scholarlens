@@ -44,7 +44,10 @@ def _content_list(z: zipfile.ZipFile) -> list[dict[str, Any]]:
 
 
 def from_corpus(only: str | None = None) -> Iterator[PaperSource]:
-    """评测语料：eval/corpus/manifest.json 里的论文，读本地存档。only 是 papers.yaml 里的 short 名。"""
+    """评测语料：eval/corpus/manifest.json 里的论文，读本地存档。
+
+    only 是 papers.yaml 里的 short 名。
+    """
     for m in json.loads((CORPUS / "manifest.json").read_text("utf-8")):
         if only and m["short"].lower() != only.lower():
             continue
@@ -62,7 +65,9 @@ def from_corpus(only: str | None = None) -> Iterator[PaperSource]:
         )
 
 
-async def from_store(blob: Any, only: str | None = None, *, rebuild: bool = False) -> AsyncIterator[PaperSource]:
+async def from_store(
+    blob: Any, only: str | None = None, *, rebuild: bool = False
+) -> AsyncIterator[PaperSource]:
     """后端上传的论文：从对象存储里找出所有有 MinerU 存档的论文。
 
     rebuild=False 时展示入库时实际使用的 PaperIR；rebuild=True 时用当前代码从存档重新映射，

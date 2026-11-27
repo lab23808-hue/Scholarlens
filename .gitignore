@@ -68,3 +68,14 @@ eval/corpus/pdf/
 eval/corpus/raw/
 eval/reports/
 eval/corpus/ir/
+# Eval data stays local: paper list, manifest, human review labels
+eval/corpus/papers.yaml
+eval/corpus/manifest.json
+eval/labels/
+# Planning docs (agent upgrade / RAG pipeline & eval / RAG MVP plan): kept local
+docs/agent_architecture_and_upgrade.md
+docs/agent_architecture_and_upgrade.html
+docs/rag_pipeline_and_evaluation.md
+docs/rag_pipeline_and_evaluation.html
+docs/rag_mvp_plan.md
+docs/rag_mvp_plan.html

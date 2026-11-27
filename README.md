@@ -21,7 +21,7 @@
 | Agent | 自研协调器（Plan→Research→Reflect→Write→Verify）|
 | 解析 | MinerU（版面 / 公式 / 表格 / 坐标）|
 | LLM 网关 | LiteLLM（Claude via airouter、DeepSeek 官方…）|
-| 存储 | Qdrant（向量）· PostgreSQL · Neo4j（引用图）· MinIO · Redis |
+| 存储 | Qdrant（向量）· PostgreSQL · Neo4j（引用图）· RustFS（S3 兼容对象存储，替代 MinIO）· Redis |
 | 可观测 | Langfuse（全链路 trace）· Prometheus（/metrics）|
 
 架构采用**六边形（Ports & Adapters）**：所有外部系统都抽象成接口，每个接口都有
@@ -55,7 +55,7 @@ cd apps/web && npm install && npm run dev     # 界面 → http://localhost:3000
 
 ```bash
 # 1. 基础设施
-docker compose -f deploy/docker-compose.yml up -d   # Postgres/Qdrant/Neo4j/MinIO/Redis
+docker compose -f deploy/docker-compose.yml up -d   # Postgres/Qdrant/Neo4j/RustFS/Redis
 
 # 2. 配置
 cp .env.example .env                                # 按下表填 key

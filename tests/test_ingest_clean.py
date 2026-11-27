@@ -10,12 +10,14 @@ from core.ingest.clean import (
 from core.ingest.figures import group_subfigures
 from core.ingest.schema import BBox, Block
 
-
 # ---- 文本清洗 ----
 
 
 def test_footnote_marker_and_title_garbage_removed():
-    assert clean_text("agnostic to input length;<sup>3</sup> they map") == "agnostic to input length; they map"
+    assert (
+        clean_text("agnostic to input length;<sup>3</sup> they map")
+        == "agnostic to input length; they map"
+    )
     assert clean_text("<sup>Ì</sup>RULER: What&#x27;s") == "RULER: What's"
 
 
@@ -31,7 +33,10 @@ def test_inline_latex_compacted_without_changing_meaning():
     assert clean_text("where $\\mathbf { \\delta } q _ { m } , k _ { n }$ are") == (
         "where $\\mathbf{\\delta} q_{m} , k_{n}$ are"
     )
-    assert compact_latex("\\pmb { p } _ { i } \\in \\mathbb { R } ^ { d }") == "\\pmb{p}_{i} \\in \\mathbb{R}^{d}"
+    assert (
+        compact_latex("\\pmb { p } _ { i } \\in \\mathbb { R } ^ { d }")
+        == "\\pmb{p}_{i} \\in \\mathbb{R}^{d}"
+    )
 
 
 def test_decimals_untouched():
@@ -39,7 +44,10 @@ def test_decimals_untouched():
 
 
 def test_table_cells_simple_math_unwrapped():
-    body = "<table><tr><td>$L = 512$</td><td>$\\text{ALiBi}$</td><td>$>10^3$</td><td>$\\alpha + 1$</td></tr></table>"
+    body = (
+        "<table><tr><td>$L = 512$</td><td>$\\text{ALiBi}$</td>"
+        "<td>$>10^3$</td><td>$\\alpha + 1$</td></tr></table>"
+    )
     out = clean_table_html(body)
     assert "<td>L = 512</td>" in out and "<td>ALiBi</td>" in out and "<td>>10^3</td>" in out
     assert "<td>$\\alpha + 1$</td>" in out
@@ -52,10 +60,18 @@ def test_title_hyphen_break_joined_only_when_spurious():
 
 
 def test_footnote_filter():
-    assert is_useful_footnote("<sup>1</sup>A stack of multiple CNN layers can also capture longer relations.")
-    assert not is_useful_footnote("34th Conference on Neural Information Processing Systems (NeurIPS 2020).")
+    assert is_useful_footnote(
+        "<sup>1</sup>A stack of multiple CNN layers can also capture longer relations."
+    )
+    assert not is_useful_footnote(
+        "34th Conference on Neural Information Processing Systems (NeurIPS 2020)."
+    )
     assert not is_useful_footnote("<sup>∗</sup>Equal contribution.")
     assert not is_useful_footnote("<sup>2</sup>https://github.com/foo/bar")
+    assert not is_useful_footnote("Code: https://github.com/lhao499/llm_large_context")
+    assert is_useful_footnote(
+        "We use the code from https://github.com/x/y with minor changes to batching."
+    )
 
 
 # ---- 多子图合并 ----
@@ -75,12 +91,21 @@ def _fig(i, page, y0, y1, x0=100, caption=None, label=None):
 
 
 def _text(i, page, y0):
-    return Block(id=f"p:b{i}", type="text", content="x", bboxes=[BBox(page=page, x0=0, y0=y0, x1=900, y1=y0 + 30)])
+    return Block(
+        id=f"p:b{i}",
+        type="text",
+        content="x",
+        bboxes=[BBox(page=page, x0=0, y0=y0, x1=900, y1=y0 + 30)],
+    )
 
 
 def test_side_by_side_panels_merged_into_captioned_figure():
-    blocks = [_fig(0, 5, 100, 300, 100), _fig(1, 5, 100, 300, 300), _fig(2, 5, 100, 300, 500),
-              _fig(3, 5, 100, 300, 700, caption="Figure 4: Comparison", label="Figure 4")]
+    blocks = [
+        _fig(0, 5, 100, 300, 100),
+        _fig(1, 5, 100, 300, 300),
+        _fig(2, 5, 100, 300, 500),
+        _fig(3, 5, 100, 300, 700, caption="Figure 4: Comparison", label="Figure 4"),
+    ]
     out = group_subfigures(blocks)
     assert len(out) == 1
     f = out[0]
@@ -88,24 +113,38 @@ def test_side_by_side_panels_merged_into_captioned_figure():
 
 
 def test_sub_captions_collected():
-    blocks = [_fig(0, 2, 100, 300, caption="(a) RoPE"), _fig(1, 2, 100, 300, 400, caption="(b) ALiBi"),
-              _fig(2, 2, 320, 340, caption="Figure 2: Two encodings", label="Figure 2")]
+    blocks = [
+        _fig(0, 2, 100, 300, caption="(a) RoPE"),
+        _fig(1, 2, 100, 300, 400, caption="(b) ALiBi"),
+        _fig(2, 2, 320, 340, caption="Figure 2: Two encodings", label="Figure 2"),
+    ]
     out = group_subfigures(blocks)
     assert len(out) == 1 and out[0].sub_captions == ["(a) RoPE", "(b) ALiBi"]
 
 
 def test_two_numbered_figures_in_one_row_stay_separate():
-    blocks = [_fig(0, 3, 100, 300, 100), _fig(1, 3, 100, 300, 300, caption="Figure 3: A", label="Figure 3"),
-              _fig(2, 3, 100, 300, 500), _fig(3, 3, 100, 300, 700, caption="Figure 4: B", label="Figure 4")]
+    blocks = [
+        _fig(0, 3, 100, 300, 100),
+        _fig(1, 3, 100, 300, 300, caption="Figure 3: A", label="Figure 3"),
+        _fig(2, 3, 100, 300, 500),
+        _fig(3, 3, 100, 300, 700, caption="Figure 4: B", label="Figure 4"),
+    ]
     out = group_subfigures(blocks)
     assert [b.label for b in out] == ["Figure 3", "Figure 4"]
     assert all(len(b.bboxes) == 2 for b in out)
 
 
 def test_not_merged_across_text_page_or_large_gap():
-    across_text = [_fig(0, 1, 100, 200), _text(1, 1, 210), _fig(2, 1, 250, 400, caption="Figure 1: x", label="Figure 1")]
+    across_text = [
+        _fig(0, 1, 100, 200),
+        _text(1, 1, 210),
+        _fig(2, 1, 250, 400, caption="Figure 1: x", label="Figure 1"),
+    ]
     assert len(group_subfigures(across_text)) == 3
-    across_page = [_fig(0, 1, 700, 900), _fig(1, 2, 100, 300, caption="Figure 1: x", label="Figure 1")]
+    across_page = [
+        _fig(0, 1, 700, 900),
+        _fig(1, 2, 100, 300, caption="Figure 1: x", label="Figure 1"),
+    ]
     assert len(group_subfigures(across_page)) == 2
     far = [_fig(0, 1, 100, 200), _fig(1, 1, 700, 900, caption="Figure 1: x", label="Figure 1")]
     assert len(group_subfigures(far)) == 2
@@ -117,15 +156,30 @@ def test_unlabeled_run_left_alone():
 
 
 def test_caption_recognized_as_text_becomes_figure_caption():
-    cap = Block(id="p:b2", type="text", content="Figure 5: Comparison of LWM series",
-                bboxes=[BBox(page=9, x0=100, y0=340, x1=800, y1=430)])
+    cap = Block(
+        id="p:b2",
+        type="text",
+        content="Figure 5: Comparison of LWM series",
+        bboxes=[BBox(page=9, x0=100, y0=340, x1=800, y1=430)],
+    )
     blocks = [_fig(0, 9, 95, 272, 100), _fig(1, 9, 95, 272, 500), cap, _text(3, 9, 500)]
     out = group_subfigures(blocks)
     assert [b.type for b in out] == ["figure", "text"]
-    assert out[0].label == "Figure 5" and out[0].caption.startswith("Figure 5:") and len(out[0].bboxes) == 3
+    assert (
+        out[0].label == "Figure 5"
+        and out[0].caption.startswith("Figure 5:")
+        and len(out[0].bboxes) == 3
+    )
 
 
 def test_normal_text_after_figure_not_taken_as_caption():
-    blocks = [_fig(0, 9, 95, 272), Block(id="p:b1", type="text", content="As shown in Figure 5, ...",
-                                          bboxes=[BBox(page=9, x0=100, y0=300, x1=800, y1=330)])]
+    blocks = [
+        _fig(0, 9, 95, 272),
+        Block(
+            id="p:b1",
+            type="text",
+            content="As shown in Figure 5, ...",
+            bboxes=[BBox(page=9, x0=100, y0=300, x1=800, y1=330)],
+        ),
+    ]
     assert [b.type for b in group_subfigures(blocks)] == ["figure", "text"]

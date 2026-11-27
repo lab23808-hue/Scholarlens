@@ -76,7 +76,14 @@ def build_entries(paper: PaperIR, content_list: list[dict[str, Any]]) -> list[di
             if main is not None and t == "table":
                 ent["content"] = main.content
             if main is not None and len(main.bboxes) > 1 and ent["kind"] == "figure":
-                k = next((i for i, bb in enumerate(main.bboxes) if (bb.page - 1, (bb.x0, bb.y0, bb.x1, bb.y1)) == key), 0)
+                k = next(
+                    (
+                        i
+                        for i, bb in enumerate(main.bboxes)
+                        if (bb.page - 1, (bb.x0, bb.y0, bb.x1, bb.y1)) == key
+                    ),
+                    0,
+                )
                 ent["panel"] = (k + 1, len(main.bboxes))
         elif t == "code":
             ent["kind"], ent["content"] = "code", it.get("code_body", "")

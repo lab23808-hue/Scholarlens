@@ -64,7 +64,11 @@ def main() -> int:
     spec = load_list()
     papers = spec["papers"]
     PDF_DIR.mkdir(parents=True, exist_ok=True)
-    manifest = {p["arxiv_id"]: p for p in json.loads(MANIFEST.read_text("utf-8"))} if MANIFEST.exists() else {}
+    manifest = (
+        {p["arxiv_id"]: p for p in json.loads(MANIFEST.read_text("utf-8"))}
+        if MANIFEST.exists()
+        else {}
+    )
 
     with httpx.Client(timeout=120, follow_redirects=True, headers=_HEADERS) as client:
         titles = arxiv_titles([p["arxiv_id"] for p in papers], client)

@@ -63,6 +63,9 @@ class MinioBlobStore:
         client = self._ensure()
 
         def _list() -> list[str]:
-            return [o.object_name for o in client.list_objects(self._bucket, prefix=prefix, recursive=True)]
+            return [
+                o.object_name
+                for o in client.list_objects(self._bucket, prefix=prefix, recursive=True)
+            ]
 
         return await asyncio.to_thread(_list)

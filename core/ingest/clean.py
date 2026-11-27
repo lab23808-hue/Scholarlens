@@ -15,7 +15,9 @@ import re
 # ---- 不可见字符与连字 ----
 # 控制字符、软连字符、零宽字符、BOM；不包含换行和制表符
 _INVISIBLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u00ad\u200b-\u200f\u2060\ufeff]")
-_LIGATURES = str.maketrans({"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"})
+_LIGATURES = str.maketrans(
+    {"ﬀ": "ff", "ﬁ": "fi", "ﬂ": "fl", "ﬃ": "ffi", "ﬄ": "ffl", "ﬅ": "st", "ﬆ": "st"}
+)
 _SPACES = re.compile(r"[ \t\u00a0\u2009\u202f]+")
 
 # ---- HTML 标签 ----
@@ -41,10 +43,14 @@ _TRIVIAL_FOOTNOTE = re.compile(
     re.I,
 )
 MIN_FOOTNOTE_WORDS = 6
+_URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
 
 
 def clean_text(s: str) -> str:
-    """正文、题注、章节标题通用：去不可见字符、连字、HTML 标签（角标直接删除），压缩行内公式和空白。"""
+    """正文、题注、章节标题通用。
+
+    去不可见字符、连字、HTML 标签（脚注角标直接删除），压缩行内公式和空白。
+    """
     if not s:
         return s
     s = html.unescape(s)
@@ -59,7 +65,10 @@ def clean_text(s: str) -> str:
 
 
 def compact_latex(tex: str) -> str:
-    """压缩 MinerU 输出的松散 LaTeX：`q _ { m }` → `q_{m}`，`\\mathbf { x }` → `\\mathbf{x}`。不改变公式含义。"""
+    """压缩 MinerU 输出的松散 LaTeX，不改变公式含义。
+
+    `q _ { m }` → `q_{m}`，`\\mathbf { x }` → `\\mathbf{x}`。
+    """
     t = _INVISIBLE.sub("", tex).strip()
     t = re.sub(r"\s*([_^])\s*", r"\1", t)  # 上下标符号两侧的空格
     t = re.sub(r"\{\s+", "{", t)
@@ -105,8 +114,12 @@ def clean_title(title: str, body_text: str) -> str:
 
 
 def is_useful_footnote(text: str) -> bool:
-    """页脚注是否值得保留为正文：去掉会议信息、单位、贡献声明、纯链接和过短的角标说明。"""
+    """页脚注是否值得保留为正文：去掉会议信息、单位、贡献声明、纯链接和过短的角标说明。
+
+    词数在去掉链接之后再数，否则 "Code: https://github.com/a/b" 会因为链接被拆成多个词而被保留。
+    """
     t = clean_text(text)
-    if len(re.findall(r"[A-Za-z一-鿿]+", t)) < MIN_FOOTNOTE_WORDS:
+    words = re.findall(r"[A-Za-z一-鿿]+", _URL.sub(" ", t))
+    if len(words) < MIN_FOOTNOTE_WORDS:
         return False
     return not _TRIVIAL_FOOTNOTE.search(t)

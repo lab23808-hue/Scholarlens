@@ -82,7 +82,9 @@ def test_parse_report_from_store_finds_uploaded_papers():
     from core.adapters.fakes import FakeBlobStore
     from eval.parse_report.sources import from_store
 
-    sample = (Path(__file__).parent / "fixtures" / "mineru_content_list_sample.json").read_text("utf-8")
+    sample = (Path(__file__).parent / "fixtures" / "mineru_content_list_sample.json").read_text(
+        "utf-8"
+    )
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("x_content_list.json", sample)

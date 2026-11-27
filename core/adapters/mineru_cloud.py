@@ -119,7 +119,12 @@ def split_caption(
             subs.append(p)
         else:
             leftovers.append(p)
-    if not captions and not subs and len(leftovers) == 1 and len(leftovers[0]) <= _MAX_UNLABELED_CAPTION:
+    if (
+        not captions
+        and not subs
+        and len(leftovers) == 1
+        and len(leftovers[0]) <= _MAX_UNLABELED_CAPTION
+    ):
         captions, leftovers = leftovers, []
     return " ".join(captions), label, label_no, leftovers, subs
 
@@ -229,7 +234,9 @@ def content_list_to_paper_ir(
             add_block("equation", latex, item, label=f"Eq. {no}" if no else None, label_no=no)
 
         elif kind == "table":
-            caption, label, label_no, leftovers, _ = split_caption(item.get("table_caption"), "table")
+            caption, label, label_no, leftovers, _ = split_caption(
+                item.get("table_caption"), "table"
+            )
             for text in leftovers:  # 误混入题注的正文段落，放回正文流
                 add_block("text", clean_text(text), item)
             add_block(
@@ -385,7 +392,9 @@ class MinerUCloudParser:
             zip_url = await self._wait_for_zip_url(client, batch_id)
             zip_resp = await client.get(zip_url)
             zip_resp.raise_for_status()
-        return ir_from_zip(zip_resp.content, paper_id=paper_id, source_hint=source_hint), zip_resp.content
+        return ir_from_zip(
+            zip_resp.content, paper_id=paper_id, source_hint=source_hint
+        ), zip_resp.content
 
 
 def ir_from_zip(zip_bytes: bytes, *, paper_id: str, source_hint: str | None = None) -> PaperIR:

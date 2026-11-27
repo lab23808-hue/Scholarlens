@@ -43,7 +43,9 @@ def test_low_coverage_fails_upload():
     paper = content_list_to_paper_ir(SAMPLE, paper_id="pid")
     pages = _pages_from(SAMPLE)
     letters = "abcdefghijklmnopqrstuvwxyz"
-    pages[0] += " " + " ".join(f"zz{a}{b}{c}" for a in letters for b in letters for c in letters[:4])
+    pages[0] += " " + " ".join(
+        f"zz{a}{b}{c}" for a in letters for b in letters for c in letters[:4]
+    )
     report = check_paper(paper, SAMPLE, pages)
     assert _codes(report)["P-02"].level == "fail"
     assert report.level == "fail"
@@ -72,7 +74,12 @@ def test_empty_text_blocks_are_counted_not_warned():
 
 
 def test_safe_table_html_keeps_structure_drops_everything_else():
-    raw = '<table onclick="x"><tr><td rowspan="2" style="a">7.2 &lt;</td><script>alert(1)</script></tr></table>'
+    raw = (
+        '<table onclick="x"><tr><td rowspan="2" style="a">7.2 &lt;</td>'
+        "<script>alert(1)</script></tr></table>"
+    )
     out = safe_table_html(raw)
     assert out.startswith("<table>") and '<td rowspan="2">' in out
-    assert "script" not in out.replace("alert(1)", "") and "onclick" not in out and "style" not in out
+    assert (
+        "script" not in out.replace("alert(1)", "") and "onclick" not in out and "style" not in out
+    )

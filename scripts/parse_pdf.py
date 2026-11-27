@@ -8,6 +8,7 @@
     --force       已经解析过的文件也重新调用 MinerU（默认复用上次的解析存档，不重复花额度）
     --no-store    不把结果存进 RustFS，只存本地
     --no-open     生成报告后不自动打开浏览器
+    --judge       同时运行 LLM 逐页判断（调用 DeepSeek，一篇约 10 秒）
 
 产物：
     data/parsed/<paper_id>/mineru.zip   MinerU 原始返回（已加入 .gitignore）
@@ -76,8 +77,15 @@ async def open_store():
         return None
 
 
-async def run(pdf_path: Path, *, force: bool, use_store: bool, open_browser: bool) -> int:
-    pdf = pdf_path.read_bytes()
+async def run(
+    pdf_path: Path,
+    pdf: bytes,
+    *,
+    force: bool,
+    use_store: bool,
+    open_browser: bool,
+    judge: bool = False,
+) -> int:
     if not pdf.startswith(b"%PDF"):
         print(f"不是 PDF 文件：{pdf_path}")
         return 1
@@ -98,7 +106,9 @@ async def run(pdf_path: Path, *, force: bool, use_store: bool, open_browser: boo
             return 1
         t = time.time()
         print("      已提交，等待 MinerU 返回（通常 20–90 秒）…", flush=True)
-        _, raw_zip = await MinerUCloudParser(timeout=900).parse_with_archive(pdf, source_hint=pdf_path.name)
+        _, raw_zip = await MinerUCloudParser(timeout=900).parse_with_archive(
+            pdf, source_hint=pdf_path.name
+        )
         zip_path.write_bytes(raw_zip)
         print(f"      完成，用时 {time.time() - t:.0f} 秒，原始结果已存到 {zip_path}")
 
@@ -106,10 +116,14 @@ async def run(pdf_path: Path, *, force: bool, use_store: bool, open_browser: boo
     step(2, "清洗与归一化（文本清洗、题注修正、子图合并）")
     paper = ir_from_zip(raw_zip, paper_id=pid, source_hint=pdf_path.name)
     ir_path.write_text(paper.model_dump_json(indent=1), "utf-8")
-    kinds = {k: sum(1 for b in paper.blocks if b.type == k) for k in ("text", "table", "figure", "equation")}
+    kinds = {
+        k: sum(1 for b in paper.blocks if b.type == k)
+        for k in ("text", "table", "figure", "equation")
+    }
     print(f"      标题：{paper.title}")
     print(
-        f"      正文块 {kinds['text']}，表格 {kinds['table']}，图 {kinds['figure']}，公式 {kinds['equation']}，"
+        f"      正文块 {kinds['text']}，表格 {kinds['table']}，"
+        f"图 {kinds['figure']}，公式 {kinds['equation']}，"
         f"参考文献 {len(paper.references)} 条"
     )
 
@@ -134,12 +148,28 @@ async def run(pdf_path: Path, *, force: bool, use_store: bool, open_browser: boo
         content_list=extract_content_list(raw_zip),
         paper=paper,
     )
-    report = build_report(src, out)
+    pages = None
+    if judge:
+        from core.adapters.multi_llm import MultiGatewayLLM
+        from eval.parse_report.judge import judge_paper, summarize
+
+        print("      LLM 逐页判断中…", flush=True)
+        pages = await judge_paper(
+            src, MultiGatewayLLM(), model="deepseek", cache_dir=out / "judge", force=force
+        )
+        s = summarize(pages)
+        print(
+            f"      LLM：{len(s['pages_failed'])}/{s['pages_judged']} 页有问题 {s['pages_failed']}"
+        )
+    report = build_report(src, out, pages)
     report_path = out / "report.html"
     (out / f"{pid}.html").replace(report_path)
     for c in report.checks:
         mark = {"ok": "", "warn": "[警告] ", "fail": "[不合格] "}[c.level]
-        print(f"      {mark}{c.code} {c.name}：{c.value}{('  ' + c.detail) if c.detail and c.level != 'ok' else ''}")
+        print(
+            f"      {mark}{c.code} {c.name}：{c.value}"
+            + (f"  {c.detail}" if c.detail and c.level != "ok" else "")
+        )
 
     print(f"\n结论：{LEVEL_CN[report.level]}")
     print(f"报告：{report_path}")
@@ -154,6 +184,7 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="重新调用 MinerU，不复用解析存档")
     ap.add_argument("--no-store", action="store_true", help="不保存到 RustFS")
     ap.add_argument("--no-open", action="store_true", help="不自动打开报告")
+    ap.add_argument("--judge", action="store_true", help="同时运行 LLM 逐页判断")
     args = ap.parse_args()
 
     pdf_path = args.pdf or pick_file()
@@ -164,7 +195,14 @@ def main() -> int:
         print(f"文件不存在：{pdf_path}")
         return 1
     return asyncio.run(
-        run(pdf_path.resolve(), force=args.force, use_store=not args.no_store, open_browser=not args.no_open)
+        run(
+            pdf_path.resolve(),
+            pdf_path.read_bytes(),
+            force=args.force,
+            use_store=not args.no_store,
+            open_browser=not args.no_open,
+            judge=args.judge,
+        )
     )
 
 

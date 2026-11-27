@@ -69,6 +69,8 @@ button{background:#4f46e5;color:#fff;border:0;border-radius:8px;padding:8px 16px
 .saved{color:#6ee7b7;font-size:12.5px}
 details{margin:16px 0}summary{cursor:pointer;color:var(--m)}ol.refs{font-size:12.5px;color:var(--m)}
 .done{font-size:12px;color:#6ee7b7}
+.llm{font-size:12px;padding:0 8px;border-radius:6px}.llm.ok{background:#064e3b;color:#6ee7b7}.llm.bad{background:#4c1414;color:#fca5a5}.llm.na{background:#334155;color:#cbd5e1}
+.llmd{margin:0;padding:6px 14px 8px 32px;font-size:12.5px;color:#fecaca;background:#1a1216;border-bottom:1px solid var(--line)}.llmd li{margin:2px 0}.llmsum{font-size:13px;color:#fcd34d;margin:8px 0}
 """
 
 JS = r"""
@@ -146,6 +148,6 @@ PAGE = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 INDEX = """<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
 <title>解析质检汇总</title><style>{css}</style></head><body>
 <header><h1>解析质检汇总（{n} 篇）</h1><div class="sub">点论文名打开单篇报告。「已判定」列显示本浏览器里已保存过人工判定的论文。</div></header>
-<div class="wrap"><table><tr><th>论文</th><th>标题</th><th>角色</th><th>页数</th><th>规则检查</th><th>文字覆盖率</th><th>解析块</th><th>参考文献</th><th>非通过项</th><th>已判定</th></tr>{rows}</table></div>
+<div class="wrap"><table><tr><th>论文</th><th>标题</th><th>角色</th><th>页数</th><th>规则检查</th><th>文字覆盖率</th><th>解析块</th><th>参考文献</th><th>规则非通过项</th><th>LLM 有问题的页</th><th>已判定</th></tr>{rows}</table></div>
 <script>document.querySelectorAll('.done').forEach(td => {{ const d = JSON.parse(localStorage.getItem('parse-label-' + td.dataset.pid) || 'null'); if (d && d.overall) td.textContent = '✓ ' + ({{pass:'合格',usable:'可用',fail:'不合格'}})[d.overall]; }});</script>
 </body></html>"""

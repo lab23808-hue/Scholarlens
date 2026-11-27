@@ -58,7 +58,9 @@ class QualityReport:
     paper_id: str
     level: Level
     checks: list[Check]
-    page_coverage: list[float | None] = field(default_factory=list)  # 每页文字覆盖率，None=该页无文字层
+    page_coverage: list[float | None] = field(
+        default_factory=list
+    )  # 每页文字覆盖率，None=该页无文字层
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -122,14 +124,24 @@ def check_paper(
         lvl: Level = "fail" if cov < COVERAGE_FAIL else "warn" if cov < COVERAGE_WARN else "ok"
         low = [i + 1 for i, c in enumerate(page_cov) if c is not None and c < COVERAGE_WARN]
         checks.append(
-            Check("P-02", "文字覆盖率", lvl, f"{cov:.1%}", f"低于 {COVERAGE_WARN:.0%} 的页：{low}" if low else "")
+            Check(
+                "P-02",
+                "文字覆盖率",
+                lvl,
+                f"{cov:.1%}",
+                f"低于 {COVERAGE_WARN:.0%} 的页：{low}" if low else "",
+            )
         )
     else:
-        checks.append(Check("P-02", "文字覆盖率", "warn", "n/a", "PDF 没有文字层（可能是扫描件），无法计算"))
+        checks.append(
+            Check("P-02", "文字覆盖率", "warn", "n/a", "PDF 没有文字层（可能是扫描件），无法计算")
+        )
 
     # P-03 标题
     title = paper.title.strip()
-    bad_title = not title or title in {paper.paper_id, source_hint or ""} or title.lower().endswith(".pdf")
+    bad_title = (
+        not title or title in {paper.paper_id, source_hint or ""} or title.lower().endswith(".pdf")
+    )
     if bad_title:
         checks.append(Check("P-03", "标题", "warn", title[:60] or "(空)", "未识别出标题"))
     elif _HTML_IN_TEXT.search(title) or _GARBLED.search(title):
@@ -141,7 +153,10 @@ def check_paper(
     n_abs = len(paper.abstract)
     checks.append(
         Check(
-            "P-04", "摘要", "ok" if n_abs >= MIN_ABSTRACT_CHARS else "warn", f"{n_abs} 字符",
+            "P-04",
+            "摘要",
+            "ok" if n_abs >= MIN_ABSTRACT_CHARS else "warn",
+            f"{n_abs} 字符",
             "" if n_abs >= MIN_ABSTRACT_CHARS else "摘要过短或未识别出 Abstract 标题",
         )
     )
@@ -151,8 +166,11 @@ def check_paper(
     numbered = sorted(s for s in top if _SECTION_NO.match(s))
     checks.append(
         Check(
-            "P-05", "章节结构", "ok" if len(numbered) >= MIN_SECTIONS else "warn",
-            f"{len(numbered)} 个编号章节", "" if len(numbered) >= MIN_SECTIONS else f"识别到的顶层章节：{sorted(top)[:8]}",
+            "P-05",
+            "章节结构",
+            "ok" if len(numbered) >= MIN_SECTIONS else "warn",
+            f"{len(numbered)} 个编号章节",
+            "" if len(numbered) >= MIN_SECTIONS else f"识别到的顶层章节：{sorted(top)[:8]}",
         )
     )
 
@@ -161,7 +179,15 @@ def check_paper(
     empty = [i + 1 for i in content_pages if not "".join(parsed_by_page[i]).strip()]
     ratio = len(empty) / len(content_pages) if content_pages else 0.0
     lvl = "fail" if ratio > EMPTY_PAGE_FAIL_RATIO else "warn" if empty else "ok"
-    checks.append(Check("P-06", "页面覆盖", lvl, f"{len(empty)}/{len(content_pages)} 页为空", f"空页：{empty}" if empty else ""))
+    checks.append(
+        Check(
+            "P-06",
+            "页面覆盖",
+            lvl,
+            f"{len(empty)}/{len(content_pages)} 页为空",
+            f"空页：{empty}" if empty else "",
+        )
+    )
 
     # P-07 乱码率
     all_text = "".join(item_text(it) for it in content_list)
@@ -172,7 +198,15 @@ def check_paper(
 
     # P-08 参考文献
     n_ref = len(paper.references)
-    checks.append(Check("P-08", "参考文献", "ok" if n_ref else "warn", f"{n_ref} 条", "" if n_ref else "未识别出参考文献"))
+    checks.append(
+        Check(
+            "P-08",
+            "参考文献",
+            "ok" if n_ref else "warn",
+            f"{n_ref} 条",
+            "" if n_ref else "未识别出参考文献",
+        )
+    )
 
     # P-09 题注：类型与题注不一致（如图的题注是 Table N）、主图表缺编号
     issues: list[str] = []
@@ -190,8 +224,11 @@ def check_paper(
     labeled_figs = sum(1 for b in figs if b.label)
     checks.append(
         Check(
-            "P-09", "题注", "warn" if issues else "ok",
-            f"表 {len(tables) - len(tables_no_cap)}/{len(tables)} 有题注，图 {labeled_figs}/{len(figs)} 有编号",
+            "P-09",
+            "题注",
+            "warn" if issues else "ok",
+            f"表 {len(tables) - len(tables_no_cap)}/{len(tables)} 有题注，"
+            f"图 {labeled_figs}/{len(figs)} 有编号",
             "；".join(issues[:6]),
         )
     )
@@ -200,15 +237,25 @@ def check_paper(
     bad_tables = [b.id for b in tables if len(_TABLE_ROW.findall(b.content)) < 2]
     checks.append(
         Check(
-            "P-10", "表格内容", "warn" if bad_tables else "ok", f"{len(tables) - len(bad_tables)}/{len(tables)} 张表结构正常",
+            "P-10",
+            "表格内容",
+            "warn" if bad_tables else "ok",
+            f"{len(tables) - len(bad_tables)}/{len(tables)} 张表结构正常",
             f"少于 2 行或为空：{bad_tables[:6]}" if bad_tables else "",
         )
     )
 
     # P-11 被丢弃的内容：页脚注、表/图脚注当前不进入 PaperIR，记录数量供人工判断是否丢了正文信息
     dropped = sum(1 for it in content_list if it.get("type") == "page_footnote")
-    dropped += sum(len(v) for it in content_list for k, v in it.items() if k.endswith("_footnote") and isinstance(v, list))
-    checks.append(Check("P-11", "被丢弃的脚注", "ok", f"{dropped} 条", "页脚注、表脚注、图脚注当前不入库"))
+    dropped += sum(
+        len(v)
+        for it in content_list
+        for k, v in it.items()
+        if k.endswith("_footnote") and isinstance(v, list)
+    )
+    checks.append(
+        Check("P-11", "被丢弃的脚注", "ok", f"{dropped} 条", "页脚注、表脚注、图脚注当前不入库")
+    )
 
     # P-12 空文本块：MinerU 会把跨页段落的下半截并入上一页的段落，并在原位置留一个空文本块。
     # 在 20 篇语料上核对过（取空块区域内的 PDF 原文去解析结果里找），119 个里 117 个内容都在，
@@ -220,7 +267,10 @@ def check_paper(
     ]
     checks.append(
         Check(
-            "P-12", "跨页续段（空文本块）", "ok", f"{len(empties)} 个",
+            "P-12",
+            "跨页续段（空文本块）",
+            "ok",
+            f"{len(empties)} 个",
             f"所在页：{sorted(set(empties))}，内容已并入上一段" if empties else "",
         )
     )
@@ -236,7 +286,9 @@ def pdf_page_texts(pdf_bytes: bytes) -> list[str]:
 
     from pypdf import PdfReader
 
-    logging.getLogger("pypdf").setLevel(logging.ERROR)  # 少数 Type1 字体缺 fontTools 的提示，不影响取词
+    logging.getLogger("pypdf").setLevel(
+        logging.ERROR
+    )  # 少数 Type1 字体缺 fontTools 的提示，不影响取词
     reader = PdfReader(io.BytesIO(pdf_bytes))
     out = []
     for page in reader.pages:
