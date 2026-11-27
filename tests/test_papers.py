@@ -54,3 +54,47 @@ def test_pdf_served_back(client, auth):
 def test_pdf_404_when_missing(client, auth):
     h = auth(client, "pu")
     assert client.get("/papers/nope/pdf", headers=h).status_code == 404
+
+
+def test_upload_archives_mineru_zip_and_ir(client, auth, paper):
+    """云解析器提供 parse_with_archive 时，上传会存下原始压缩包和 PaperIR，供评测端生成解析报告。"""
+
+    class ArchivingParser:
+        async def parse_with_archive(self, pdf_bytes, *, source_hint=None):
+            return paper, b"PK-fake-zip"
+
+    c = get_container()
+    c.parser = ArchivingParser()
+    r, _ = _pdf_upload(client, auth)
+    pid = r.json()[0]["paper_id"]
+    store = c.blob._store
+    assert store[f"raw/{pid}/mineru.zip"] == b"PK-fake-zip"
+    assert f"ir/{pid}.json" in store and f"pdf/{pid}.pdf" in store
+
+
+def test_parse_report_from_store_finds_uploaded_papers():
+    """评测端的 store 数据源：从对象存储里按 raw/<paper_id>/mineru.zip 找出已上传的论文。"""
+    import asyncio
+    import json
+    import zipfile
+    from pathlib import Path
+
+    from core.adapters.fakes import FakeBlobStore
+    from eval.parse_report.sources import from_store
+
+    sample = (Path(__file__).parent / "fixtures" / "mineru_content_list_sample.json").read_text("utf-8")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("x_content_list.json", sample)
+    blob = FakeBlobStore()
+
+    async def run():
+        await blob.put("raw/pid1/mineru.zip", buf.getvalue())
+        await blob.put("pdf/pid1.pdf", b"%PDF")
+        await blob.put("pdf/other.pdf", b"%PDF")  # 没有存档的论文不应出现
+        return [s async for s in from_store(blob)]
+
+    found = asyncio.run(run())
+    assert [s.paper_id for s in found] == ["pid1"]
+    assert found[0].paper.title.startswith("EXTENDING") and found[0].role == "uploaded"
+    assert len(found[0].content_list) == len(json.loads(sample))

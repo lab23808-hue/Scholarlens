@@ -57,3 +57,12 @@ class MinioBlobStore:
             return True
         except S3Error:
             return False
+
+    async def list_keys(self, prefix: str) -> list[str]:
+        """列出某个前缀下的全部对象 key（评测端用它找出已上传论文的解析存档）。"""
+        client = self._ensure()
+
+        def _list() -> list[str]:
+            return [o.object_name for o in client.list_objects(self._bucket, prefix=prefix, recursive=True)]
+
+        return await asyncio.to_thread(_list)

@@ -261,6 +261,9 @@ class FakeBlobStore:
     async def exists(self, key: str) -> bool:
         return key in self._store
 
+    async def list_keys(self, prefix: str) -> list[str]:
+        return sorted(k for k in self._store if k.startswith(prefix))
+
 
 def _null_provenance() -> Provenance:
     return Provenance(paper_id="unknown", block_id="unknown")
