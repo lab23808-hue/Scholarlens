@@ -32,7 +32,7 @@ def build_real_container() -> Container:
     catalog = build_catalog()
     strong_id = default_strong_id(catalog)
     cheap_id = default_cheap_id(catalog)
-    llm = MultiGatewayLLM(catalog, default_id=strong_id)
+    llm = MultiGatewayLLM(catalog, default_id=cheap_id)
     return build_container(
         llm=llm,
         embedder=_embedder(),

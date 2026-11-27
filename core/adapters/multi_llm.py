@@ -2,7 +2,7 @@
 
 商业化多模型选择的落地：Claude 走 airouter、DeepSeek 走官方端点，各用各的 base/key。
 调用时 `model` 传模型目录里的友好 id（如 "opus" / "deepseek"），内部解析到对应的
-LiteLLMClient。未指定时用默认模型。
+LiteLLMClient。未指定时用便宜档模型（deepseek-chat 等）。
 
 对业务层透明：QAService / ResearchCoordinator 仍只依赖 LLMClient 接口，按请求把用户
 选择的模型 id 透传下来即可。
@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from pydantic import BaseModel
 
 from core.adapters.litellm_client import LiteLLMClient
-from core.llm.catalog import ModelSpec, build_catalog, default_strong_id
+from core.llm.catalog import ModelSpec, build_catalog, default_cheap_id
 
 
 class MultiGatewayLLM:
@@ -28,7 +28,9 @@ class MultiGatewayLLM:
         self._catalog = catalog if catalog is not None else build_catalog()
         if not self._catalog:
             raise RuntimeError("模型目录为空：至少配置一个网关的 key（见 .env）")
-        self._default_id = default_id or default_strong_id(self._catalog)
+        # 调用方没指定 model 时用便宜档（deepseek-chat 等）：这类调用多是批量的抽取/判断/改写，
+        # 用强模型又贵又慢。需要强模型的地方（问答、研究写作）都显式传了 model。
+        self._default_id = default_id or default_cheap_id(self._catalog)
         self._clients: dict[str, LiteLLMClient] = {
             mid: LiteLLMClient(
                 default_model=spec.model, api_base=spec.api_base, api_key=spec.api_key
