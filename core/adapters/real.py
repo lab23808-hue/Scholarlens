@@ -9,13 +9,14 @@
 - 引用校验：LLM 判官（nli_mode=llm）或本地 DeBERTa（nli_mode=deberta）
 - PDF 解析：MinerU 云 API（有 token）或本地 MinerU
 
-需要运行中的 Qdrant / Neo4j / Postgres / MinIO。
+需要运行中的 Qdrant / Neo4j / Postgres / S3 兼容对象存储（compose 里是 RustFS，服务名 minio）。
 """
 
 from __future__ import annotations
 
 from core.adapters.mineru_cloud import MinerUCloudParser
 from core.adapters.mineru_parser import MinerUParser
+from core.adapters.minio_blob import MinioBlobStore
 from core.adapters.multi_llm import MultiGatewayLLM
 from core.adapters.neo4j_graph import Neo4jGraphStore
 from core.adapters.postgres_tables import PostgresTableStore
@@ -41,6 +42,7 @@ def build_real_container() -> Container:
         graph_store=Neo4jGraphStore(),
         nli=default_nli(llm, cheap_id),
         parser=default_parser(),
+        blob=MinioBlobStore(),
         strong_model=strong_id,
         small_model=cheap_id,
     )
