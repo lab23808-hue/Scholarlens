@@ -131,6 +131,8 @@ class MultiGranularityChunker:
                     n += 1
             elif b.type in ("table", "equation", "figure"):
                 content = b.content if b.type != "figure" else (b.caption or b.content)
+                if not content.strip():
+                    continue  # 无题注也无描述的图：只保留在 PaperIR 里，不进向量库
                 out.append(
                     Chunk(
                         id=f"{paper.paper_id}:L3:{b.id}",

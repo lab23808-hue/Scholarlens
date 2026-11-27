@@ -63,7 +63,44 @@ def test_equation_table_figure_mapping(paper):
     table = next(b for b in paper.blocks if b.type == "table")
     assert table.content.startswith("<table>") and "Table 1" in (table.caption or "")
     fig = next(b for b in paper.blocks if b.type == "figure")
-    assert "Figure 1" in fig.content
+    assert (fig.caption or "").startswith("Figure 1")
+
+
+def test_caption_keeps_only_labeled_items(paper):
+    """真实样本：table_caption 第一项是误混入的正文段落，只有 "Table 1: ..." 才是题注。"""
+    table = next(b for b in paper.blocks if b.type == "table")
+    assert table.caption.startswith("Table 1:")
+    assert "In Table 3 we report" not in table.caption
+    assert (table.label, table.label_no) == ("Table 1", 1)
+    # 误混入的段落被还给正文流，位置紧挨在表格之前
+    idx = paper.blocks.index(table)
+    assert paper.blocks[idx - 1].type == "text"
+    assert paper.blocks[idx - 1].content.startswith("In Table 3 we report")
+
+
+def test_figures_without_caption_are_kept(paper):
+    figs = [b for b in paper.blocks if b.type == "figure"]
+    assert len(figs) == 2  # 样本里第二张图没有题注也没有描述，以前会被丢弃
+    assert figs[0].label == "Figure 1" and figs[0].img_path
+    assert figs[1].caption is None and figs[1].content == "" and figs[1].bboxes
+
+
+def test_split_caption_variants():
+    from core.adapters.mineru_cloud import split_caption
+
+    assert split_caption(["Fig. 3: Curves"], "figure")[1:3] == ("Figure 3", 3)
+    assert split_caption(["表 2 主要结果"], "table")[1:3] == ("Table 2", 2)
+    cap, label, _, left = split_caption(["Perplexity vs. steps"], "figure")
+    assert (cap, label, left) == ("Perplexity vs. steps", None, [])
+    cap, label, _, left = split_caption(["x" * 400], "figure")
+    assert cap == "" and left == ["x" * 400]
+
+
+def test_ir_from_zip_matches_mapping():
+    from core.adapters.mineru_cloud import ir_from_zip
+
+    rebuilt = ir_from_zip(_zip_with(SAMPLE), paper_id="pid")
+    assert rebuilt == content_list_to_paper_ir(SAMPLE, paper_id="pid")
 
 
 def test_references_extracted(paper):

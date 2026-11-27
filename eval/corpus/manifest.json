@@ -1,0 +1,222 @@
+[
+  {
+    "arxiv_id": "2104.09864",
+    "short": "RoFormer",
+    "role": "core",
+    "title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+    "arxiv_title": "RoFormer: Enhanced Transformer with Rotary Position Embedding",
+    "title_match": true,
+    "paper_id": "e9a481fbe1c8a20b",
+    "pdf": "eval/corpus/pdf/2104.09864.pdf",
+    "bytes": 599289
+  },
+  {
+    "arxiv_id": "2108.12409",
+    "short": "ALiBi",
+    "role": "core",
+    "title": "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation",
+    "arxiv_title": "Train Short, Test Long: Attention with Linear Biases Enables Input Length Extrapolation",
+    "title_match": true,
+    "paper_id": "26223f5ecbc5983d",
+    "pdf": "eval/corpus/pdf/2108.12409.pdf",
+    "bytes": 759030
+  },
+  {
+    "arxiv_id": "2306.15595",
+    "short": "PI",
+    "role": "core",
+    "title": "Extending Context Window of Large Language Models via Positional Interpolation",
+    "arxiv_title": "Extending Context Window of Large Language Models via Positional Interpolation",
+    "title_match": true,
+    "paper_id": "890702e3170e5b8e",
+    "pdf": "eval/corpus/pdf/2306.15595.pdf",
+    "bytes": 751217
+  },
+  {
+    "arxiv_id": "2309.00071",
+    "short": "YaRN",
+    "role": "core",
+    "title": "YaRN: Efficient Context Window Extension of Large Language Models",
+    "arxiv_title": "YaRN: Efficient Context Window Extension of Large Language Models",
+    "title_match": true,
+    "paper_id": "e7c0268a79613846",
+    "pdf": "eval/corpus/pdf/2309.00071.pdf",
+    "bytes": 838521
+  },
+  {
+    "arxiv_id": "2402.13753",
+    "short": "LongRoPE",
+    "role": "core",
+    "title": "LongRoPE: Extending LLM Context Window Beyond 2 Million Tokens",
+    "arxiv_title": "LongRoPE: Extending LLM Context Window Beyond 2 Million Tokens",
+    "title_match": true,
+    "paper_id": "01426973545b0158",
+    "pdf": "eval/corpus/pdf/2402.13753.pdf",
+    "bytes": 1329219
+  },
+  {
+    "arxiv_id": "2309.12307",
+    "short": "LongLoRA",
+    "role": "core",
+    "title": "LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models",
+    "arxiv_title": "LongLoRA: Efficient Fine-tuning of Long-Context Large Language Models",
+    "title_match": true,
+    "paper_id": "ebae0749edbed429",
+    "pdf": "eval/corpus/pdf/2309.12307.pdf",
+    "bytes": 1168784
+  },
+  {
+    "arxiv_id": "2309.16039",
+    "short": "LongLlama2",
+    "role": "core",
+    "title": "Effective Long-Context Scaling of Foundation Models",
+    "arxiv_title": "Effective Long-Context Scaling of Foundation Models",
+    "title_match": true,
+    "paper_id": "895c4a63ea392d5b",
+    "pdf": "eval/corpus/pdf/2309.16039.pdf",
+    "bytes": 1768476
+  },
+  {
+    "arxiv_id": "2309.17453",
+    "short": "StreamingLLM",
+    "role": "core",
+    "title": "Efficient Streaming Language Models with Attention Sinks",
+    "arxiv_title": "Efficient Streaming Language Models with Attention Sinks",
+    "title_match": true,
+    "paper_id": "e8a7de67c7c57642",
+    "pdf": "eval/corpus/pdf/2309.17453.pdf",
+    "bytes": 16952848
+  },
+  {
+    "arxiv_id": "2310.01889",
+    "short": "RingAttention",
+    "role": "core",
+    "title": "Ring Attention with Blockwise Transformers for Near-Infinite Context",
+    "arxiv_title": "Ring Attention with Blockwise Transformers for Near-Infinite Context",
+    "title_match": true,
+    "paper_id": "1e0ee1ad0aaf8c57",
+    "pdf": "eval/corpus/pdf/2310.01889.pdf",
+    "bytes": 1766025
+  },
+  {
+    "arxiv_id": "2307.03172",
+    "short": "LostInTheMiddle",
+    "role": "core",
+    "title": "Lost in the Middle: How Language Models Use Long Contexts",
+    "arxiv_title": "Lost in the Middle: How Language Models Use Long Contexts",
+    "title_match": true,
+    "paper_id": "653b29619eae2ae4",
+    "pdf": "eval/corpus/pdf/2307.03172.pdf",
+    "bytes": 747542
+  },
+  {
+    "arxiv_id": "2308.14508",
+    "short": "LongBench",
+    "role": "core",
+    "title": "LongBench: A Bilingual, Multitask Benchmark for Long Context Understanding",
+    "arxiv_title": "LongBench: A Bilingual, Multitask Benchmark for Long Context Understanding",
+    "title_match": true,
+    "paper_id": "2ef5a32cc11976d7",
+    "pdf": "eval/corpus/pdf/2308.14508.pdf",
+    "bytes": 11630690
+  },
+  {
+    "arxiv_id": "2404.06654",
+    "short": "RULER",
+    "role": "core",
+    "title": "RULER: What's the Real Context Size of Your Long-Context Language Models?",
+    "arxiv_title": "RULER: What's the Real Context Size of Your Long-Context Language Models?",
+    "title_match": true,
+    "paper_id": "8a4bc6ca28d84570",
+    "pdf": "eval/corpus/pdf/2404.06654.pdf",
+    "bytes": 682955
+  },
+  {
+    "arxiv_id": "2005.11401",
+    "short": "RAG",
+    "role": "core",
+    "title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+    "arxiv_title": "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks",
+    "title_match": true,
+    "paper_id": "23e3249e9a1e7541",
+    "pdf": "eval/corpus/pdf/2005.11401.pdf",
+    "bytes": 885323
+  },
+  {
+    "arxiv_id": "2310.03025",
+    "short": "RetrievalMeetsLC",
+    "role": "core",
+    "title": "Retrieval meets Long Context Large Language Models",
+    "arxiv_title": "Retrieval meets Long Context Large Language Models",
+    "title_match": true,
+    "paper_id": "9796a700ed26f5d9",
+    "pdf": "eval/corpus/pdf/2310.03025.pdf",
+    "bytes": 681530
+  },
+  {
+    "arxiv_id": "2412.15605",
+    "short": "CAG",
+    "role": "core",
+    "title": "Don't Do RAG: When Cache-Augmented Generation is All You Need for Knowledge Tasks",
+    "arxiv_title": "Don't Do RAG: When Cache-Augmented Generation is All You Need for Knowledge Tasks",
+    "title_match": true,
+    "paper_id": "de83db84c31b017c",
+    "pdf": "eval/corpus/pdf/2412.15605.pdf",
+    "bytes": 137492
+  },
+  {
+    "arxiv_id": "1512.03385",
+    "short": "ResNet",
+    "role": "distractor",
+    "title": "Deep Residual Learning for Image Recognition",
+    "arxiv_title": "Deep Residual Learning for Image Recognition",
+    "title_match": true,
+    "paper_id": "1e0651b6810ecba3",
+    "pdf": "eval/corpus/pdf/1512.03385.pdf",
+    "bytes": 819383
+  },
+  {
+    "arxiv_id": "2010.11929",
+    "short": "ViT",
+    "role": "distractor",
+    "title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+    "arxiv_title": "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale",
+    "title_match": true,
+    "paper_id": "8ce7b83971a14508",
+    "pdf": "eval/corpus/pdf/2010.11929.pdf",
+    "bytes": 3743814
+  },
+  {
+    "arxiv_id": "2006.11239",
+    "short": "DDPM",
+    "role": "distractor",
+    "title": "Denoising Diffusion Probabilistic Models",
+    "arxiv_title": "Denoising Diffusion Probabilistic Models",
+    "title_match": true,
+    "paper_id": "aee5e07a802e8dfd",
+    "pdf": "eval/corpus/pdf/2006.11239.pdf",
+    "bytes": 10267274
+  },
+  {
+    "arxiv_id": "1707.06347",
+    "short": "PPO",
+    "role": "distractor",
+    "title": "Proximal Policy Optimization Algorithms",
+    "arxiv_title": "Proximal Policy Optimization Algorithms",
+    "title_match": true,
+    "paper_id": "e78feadadbdbb0b6",
+    "pdf": "eval/corpus/pdf/1707.06347.pdf",
+    "bytes": 2923532
+  },
+  {
+    "arxiv_id": "1609.02907",
+    "short": "GCN",
+    "role": "distractor",
+    "title": "Semi-Supervised Classification with Graph Convolutional Networks",
+    "arxiv_title": "Semi-Supervised Classification with Graph Convolutional Networks",
+    "title_match": true,
+    "paper_id": "a654f884db04a317",
+    "pdf": "eval/corpus/pdf/1609.02907.pdf",
+    "bytes": 873897
+  }
+]
