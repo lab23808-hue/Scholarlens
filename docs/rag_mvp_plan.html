@@ -1,0 +1,2090 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ScholarLens RAG 改造方案（MVP 最终版）</title>
+<style>
+:root{
+  --bg:#0a0c11;--surface:#12161f;--surface2:#171c27;
+  --line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.12);
+  --text:#e7e9ef;--muted:#98a1b3;--dim:#6b7385;--body:#cfd3dc;
+  --a1:#8b6cff;--a2:#22d3ee;--a3:#f5c66b;
+  --grad:linear-gradient(120deg,#8b6cff 0%,#4f8cff 45%,#22d3ee 100%);
+  --sans:"Inter","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --serif:"Noto Serif SC","Songti SC","SimSun",serif;
+  --mono:"JetBrains Mono",ui-monospace,Consolas,Menlo,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.8;-webkit-font-smoothing:antialiased}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:radial-gradient(900px 500px at 85% -10%,rgba(139,108,255,.16),transparent 60%),
+             radial-gradient(700px 400px at 10% 110%,rgba(34,211,238,.10),transparent 60%)}
+a{color:var(--a2);text-decoration:none}
+a:hover{text-decoration:underline}
+/* sidebar */
+.side{position:fixed;top:0;left:0;bottom:0;width:284px;padding:26px 20px 40px;border-right:1px solid var(--line);
+  background:rgba(10,12,17,.86);backdrop-filter:blur(14px);overflow-y:auto;z-index:10}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;margin-bottom:4px}
+.logo i{width:30px;height:30px;border-radius:9px;background:var(--grad);display:grid;place-items:center;font-style:normal;font-size:14px;color:#0a0c11;box-shadow:0 6px 24px rgba(139,108,255,.45)}
+.side .ver{font-size:12px;color:var(--dim);margin-bottom:14px;font-family:var(--mono)}
+.switch{display:flex;gap:6px;margin-bottom:18px}
+.switch a{flex:1;text-align:center;font-size:12px;padding:6px 4px;border-radius:8px;border:1px solid var(--line2);color:var(--muted)}
+.switch a.on{background:rgba(139,108,255,.16);border-color:rgba(139,108,255,.45);color:#fff}
+.switch a:hover{text-decoration:none;color:#fff}
+.side h6{font-size:11px;letter-spacing:2px;color:var(--dim);margin:18px 0 6px;font-weight:600}
+.side nav a{display:block;font-size:13px;color:var(--muted);padding:5px 10px;border-radius:8px;line-height:1.5}
+.side nav a.sub{padding-left:24px;font-size:12.3px;color:var(--dim)}
+.side nav a:hover,.side nav a.active{background:var(--surface);color:var(--text);text-decoration:none}
+/* main */
+main{position:relative;z-index:1;margin-left:284px;padding:0 64px 120px}
+.wrap{max-width:1040px;margin:0 auto}
+.hero{padding:80px 0 44px;border-bottom:1px solid var(--line);margin-bottom:12px}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;color:var(--a2);
+  border:1px solid rgba(34,211,238,.25);background:rgba(34,211,238,.06);padding:5px 12px;border-radius:99px;margin-bottom:24px}
+.eyebrow b{width:6px;height:6px;border-radius:50%;background:var(--a2);box-shadow:0 0 10px var(--a2)}
+.hero h1{font-family:var(--serif);font-size:46px;line-height:1.2;font-weight:900;letter-spacing:-.5px}
+.hero h1 em{font-style:normal;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .meta{margin-top:22px;color:var(--muted);font-size:14px;max-width:860px}
+.hero .meta p{color:var(--muted);margin:4px 0}
+.part{margin:84px 0 0;display:flex;align-items:center;gap:16px;font-family:var(--serif);font-size:24px;font-weight:700;color:var(--a3)}
+.part::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,rgba(245,198,107,.45),transparent)}
+h2{font-family:var(--serif);font-size:30px;font-weight:700;margin:72px 0 14px;padding-top:8px;scroll-margin-top:20px;
+  display:flex;align-items:baseline;gap:14px;line-height:1.35}
+h2 .no{font-family:var(--mono);font-size:14px;font-weight:500;color:var(--a1);border:1px solid rgba(139,108,255,.35);padding:2px 9px;border-radius:7px;flex:none}
+h3{font-size:19px;font-weight:700;margin:40px 0 12px;display:flex;align-items:center;gap:10px;scroll-margin-top:20px}
+h3::before{content:"";width:4px;height:19px;border-radius:2px;background:var(--grad);flex:none}
+h4{font-size:16px;font-weight:700;margin:30px 0 8px;color:#fff;scroll-margin-top:20px;
+  padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--a1);border-radius:10px}
+p{margin:10px 0;color:var(--body)}
+ul,ol{margin:10px 0 10px 22px;color:var(--body)}
+li{margin:5px 0}
+li>ul,li>ol{margin-top:4px}
+strong{color:#fff;font-weight:600}
+code{font-family:var(--mono);font-size:12.5px;background:rgba(139,108,255,.12);color:#c9bbff;padding:1px 6px;border-radius:5px;word-break:break-word}
+hr{border:0;height:1px;background:var(--line);margin:40px 0}
+blockquote{border:1px solid rgba(34,211,238,.28);background:linear-gradient(90deg,rgba(34,211,238,.08),rgba(34,211,238,.02));
+  border-radius:12px;padding:12px 18px;margin:18px 0}
+blockquote p{color:#cdeef5}
+.tbl{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:14px}
+table{width:100%;border-collapse:collapse;font-size:13.5px;line-height:1.65}
+th{background:var(--surface2);text-align:left;font-weight:600;color:var(--muted);font-size:12.5px;padding:10px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 14px;border-bottom:1px solid var(--line);color:var(--body);vertical-align:top}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(255,255,255,.025)}
+pre{background:#07090d;border:1px solid var(--line);border-radius:14px;padding:16px 20px;overflow-x:auto;margin:16px 0;position:relative}
+pre code{background:none;color:#c8cfdc;padding:0;font-size:12.8px;line-height:1.7;word-break:normal}
+pre .lang{position:absolute;top:8px;right:12px;font-family:var(--mono);font-size:10.5px;color:var(--dim)}
+.diagram{background:#07090d;border:1px solid var(--line);border-radius:18px;padding:22px;margin:20px 0;overflow-x:auto;text-align:center}
+.diagram pre.mermaid{background:none;border:0;padding:0;margin:0;color:var(--muted);font-family:var(--mono);font-size:12px;text-align:left;white-space:pre}
+.diagram pre.mermaid[data-processed]{text-align:center;white-space:normal}
+.diagram svg{height:auto;display:inline-block;max-width:none}
+.diagram .hint{font-size:11.5px;color:var(--dim);margin-top:10px}
+.diagram .err{font-size:12px;color:var(--a3);margin-top:8px;text-align:left}
+.tag{display:inline-block;font-family:var(--mono);font-size:11px;font-weight:600;padding:2px 9px;border-radius:6px;margin-right:4px}
+.t0{background:rgba(248,113,113,.12);color:#fca5a5;border:1px solid rgba(248,113,113,.3)}
+.t1{background:rgba(251,191,36,.10);color:#fcd34d;border:1px solid rgba(251,191,36,.3)}
+.t2{background:rgba(52,211,153,.10);color:#6ee7b7;border:1px solid rgba(52,211,153,.3)}
+.t3{background:rgba(34,211,238,.10);color:#67e8f9;border:1px solid rgba(34,211,238,.3)}
+.mark-ok{color:#6ee7b7;font-weight:600}
+footer{margin-top:90px;padding-top:26px;border-top:1px solid var(--line);color:var(--dim);font-size:12.5px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.totop{position:fixed;right:24px;bottom:24px;width:40px;height:40px;border-radius:12px;background:var(--surface2);border:1px solid var(--line2);
+  display:grid;place-items:center;color:var(--muted);z-index:20;font-size:16px}
+.totop:hover{color:#fff;text-decoration:none}
+@media (max-width:1100px){.side{display:none}main{margin-left:0;padding:0 20px 80px}.hero h1{font-size:34px}h2{font-size:25px}}
+@media print{
+  .side,.totop{display:none}main{margin:0;padding:0}body::before{display:none}
+  body{background:#fff;color:#111}p,li,td,.hero .meta p,blockquote p{color:#222}strong,h4{color:#000}
+  h4,blockquote,.tbl,pre,.diagram{background:#fff;border-color:#ccc}th{background:#f3f3f3;color:#333}
+  code{background:#f1eefc;color:#4b2fb0}pre code{color:#222}h2,h3{break-after:avoid}.diagram,.tbl,pre{break-inside:avoid}
+}
+</style>
+</head>
+<body id="top">
+<aside class="side">
+  <div class="logo"><i>SL</i>ScholarLens</div>
+  <div class="ver">分析与设计文档 · 2026-11-26</div>
+  <div class="switch"><a href="agent_architecture_and_upgrade.html">Agent 架构与升级方案</a><a href="rag_pipeline_and_evaluation.html">RAG 流程与评测方案</a><a href="rag_mvp_plan.html" class="on">RAG 改造方案 MVP</a></div>
+  <nav>
+    <a href="#0-总览">0. 总览</a><a class="sub" href="#01-这次方案要解决的问题">0.1 这次方案要解决的问题</a><a class="sub" href="#02-改造后的两条流水线">0.2 改造后的两条流水线</a><a class="sub" href="#03-可视化产物清单">0.3 可视化产物清单</a><a class="sub" href="#04-时间预估">0.4 时间预估</a><h6>第 A 部分：离线流水线</h6><a href="#a1-文档加载与解析">A1. 文档加载与解析</a><a href="#a2-切分策略">A2. 切分策略</a><a href="#a3-embedding">A3. Embedding</a><a href="#a4-库与索引图表公式引用的完整设计">A4. 库与索引：图、表、公式、引用的完整设计</a><h6>第 B 部分：在线流水线</h6><a href="#b1-意图路由">B1. 意图路由</a><a href="#b2-混合检索">B2. 混合检索</a><a class="sub" href="#b21-每次检索的执行顺序">B2.1 每次检索的执行顺序</a><a class="sub" href="#b22-数值行检索替换现在整句模糊匹配的做法">B2.2 数值行检索（替换现在整句模糊匹配的做法）</a><a class="sub" href="#b23-引用图检索mvp-设计与降级">B2.3 引用图检索：MVP 设计与降级</a><a href="#b3-证据过滤与拒答">B3. 证据过滤与拒答</a><a href="#b4-上下文组装">B4. 上下文组装</a><a href="#b5-生成">B5. 生成</a><a href="#b6-引用校验补充">B6. 引用校验（补充）</a><h6>第 C 部分：评测</h6><a href="#c1-语料">C1. 语料</a><a href="#c2-16-道题的数据集">C2. 16 道题的数据集</a><a href="#c3-指标精简版">C3. 指标（精简版）</a><a href="#c4-消融实验只评检索便宜">C4. 消融实验（只评检索，便宜）</a><a href="#c5-文件结构">C5. 文件结构</a><h6>第 D 部分：逐日执行计划</h6><a class="sub" href="#第-0-天半天准备">第 0 天（半天）：准备</a><a class="sub" href="#第-1-天语料">第 1 天：语料</a><a class="sub" href="#第-2-天解析质检">第 2 天：解析质检</a><a class="sub" href="#第-2-到-4-天和技术开发并行出题">第 2 到 4 天（和技术开发并行）：出题</a><a class="sub" href="#第-3-天切分-v2">第 3 天：切分 v2</a><a class="sub" href="#第-4-天存储关联与-embedding">第 4 天：存储、关联与 embedding</a><a class="sub" href="#第-5-天评测框架与第一份基线">第 5 天：评测框架与第一份基线</a><a class="sub" href="#第-6-天路由与检索">第 6 天：路由与检索</a><a class="sub" href="#第-7-天数值行检索与引用图检索">第 7 天：数值行检索与引用图检索</a><a class="sub" href="#第-8-天过滤拒答上下文生成">第 8 天：过滤、拒答、上下文、生成</a><a class="sub" href="#第-9-天引用校验与端到端评测">第 9 天：引用校验与端到端评测</a><a class="sub" href="#第-10-天消融实验与定稿">第 10 天：消融实验与定稿</a><a href="#附录-a已实测的事实">附录 A：已实测的事实</a><a href="#附录-b参考资料">附录 B：参考资料</a>
+  </nav>
+</aside>
+<main><div class="wrap">
+  <header class="hero">
+    <div class="eyebrow"><b></b>RAG 改造方案 MVP</div>
+    <h1><em>ScholarLens</em> RAG 改造方案（MVP 最终版）</h1>
+    <div class="meta"><p>日期：2026-11-27　｜　本文取代 <a href="rag_pipeline_and_evaluation.html"><code>rag_pipeline_and_evaluation.html</code></a> 的第二部分（评测方案），第一部分（现状说明）继续作为参考。
+范围：只覆盖 RAG 内部。工程化设计、计费配额、多租户、缓存、成本与延迟都不在本文范围内。
+写法：每个模块先给出<strong>你的方案 → 我的分析 → 最终设计</strong>；你没提到的部分由我补充，并注明「补充」。文末第 D 部分是<strong>逐日执行计划</strong>，写清楚每一步由谁做、怎么做、做完怎么验收。</p>
+</div>
+  </header>
+<hr />
+<h2 id="0-总览"><span class="no">0</span>总览</h2>
+<h3 id="01-这次方案要解决的问题">0.1 这次方案要解决的问题</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>环节</th>
+<th>核心问题</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>解析</td>
+<td>解析质量没有任何检查，出错了也没人知道</td>
+<td>真实样本中，表格题注混进了一整段正文，还有一张图既没有题注也没有描述，入库时被直接丢掉（见附录 A）</td>
+</tr>
+<tr>
+<td>切分</td>
+<td>小数被切断；L1 和 L2 内容重复；L1 没有长度上限；正文块过短；L3 的表格只存 HTML、不带题注，公式只存 LaTeX</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>Embedding</td>
+<td>中文查询的稀疏向量是空的；稠密向量的中英文表现没有测过</td>
+<td>实测</td>
+</tr>
+<tr>
+<td>图、表、引用</td>
+<td>存在哪里、怎么关联、提问时怎么保证被找到，这三件事都没有设计</td>
+<td>读代码得出</td>
+</tr>
+<tr>
+<td>意图路由</td>
+<td>规则漏判、误判很多，而且只能输出单一意图，「表 3 的困惑度」这类问题会让表格检索失效</td>
+<td>实测（附录 A.3）</td>
+</tr>
+<tr>
+<td>混合检索</td>
+<td>表格检索用整句做模糊匹配，基本无效；引用图检索从不触发</td>
+<td>读代码得出</td>
+</tr>
+<tr>
+<td>拒答</td>
+<td>只有召回结果为空时才拒答</td>
+<td>读代码得出</td>
+</tr>
+<tr>
+<td>上下文</td>
+<td>没有 token 预算，存在溢出风险</td>
+<td>读代码得出</td>
+</tr>
+<tr>
+<td>引用校验</td>
+<td>和切分共用同一个有问题的分句规则；改写结果不回写答案；判官可能和生成用同一个模型</td>
+<td>实测和读代码</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="02-改造后的两条流水线">0.2 改造后的两条流水线</h3>
+<p><strong>离线流水线（入库）</strong></p>
+<div class="diagram"><pre class="mermaid">flowchart LR
+    A1[&quot;PDF&quot;] --&gt; A2[&quot;MinerU 云解析&lt;br/&gt;原始 zip 存 MinIO&quot;]
+    A2 --&gt; A3[&quot;归一化为 PaperIR&lt;br/&gt;题注修正 / 标签抽取&quot;]
+    A3 --&gt; QC{&quot;解析质检&lt;br/&gt;规则检查&quot;}
+    QC --&gt;|严重错误| REJ[&quot;上传失败&lt;br/&gt;返回原因&quot;]
+    QC --&gt;|通过或警告| A4[&quot;论文卡片&lt;br/&gt;别名 / 方法 / 数据集&quot;]
+    A4 --&gt; A5[&quot;切分 v2&lt;br/&gt;L0 / L1 章节卡片&lt;br/&gt;L2 合并块 / L3 元素块&quot;]
+    A5 --&gt; A6[&quot;引用与提及关联&quot;]
+    A6 --&gt; A7[&quot;Embedding&lt;br/&gt;稠密 + BM25 稀疏&quot;]
+    A7 --&gt; Q[(&quot;Qdrant&quot;)]
+    A6 --&gt; PG[(&quot;Postgres&lt;br/&gt;论文 / 元素 / 数值行 / 参考文献&quot;)]
+    A6 --&gt; NEO[(&quot;Neo4j 引用图&quot;)]
+</pre></div>
+<p><strong>在线流水线（问答）</strong></p>
+<div class="diagram"><pre class="mermaid">flowchart LR
+    B1[&quot;问题&quot;] --&gt; B2[&quot;意图 + 信号&quot;]
+    B2 --&gt; B3[&quot;查询翻译&quot;]
+    B3 --&gt; R1[&quot;稠密检索&quot;]
+    B3 --&gt; R2[&quot;稀疏检索&quot;]
+    B2 --&gt;|有编号| R3[&quot;标签直取&quot;]
+    B2 --&gt;|数值信号| R4[&quot;数值行检索&quot;]
+    B2 --&gt;|引用信号| R5[&quot;引用图检索&quot;]
+    R1 &amp; R2 &amp; R3 &amp; R4 &amp; R5 --&gt; F[&quot;RRF 融合 + 去重&quot;]
+    F --&gt; RR[&quot;重排&quot;] --&gt; EX[&quot;提及扩展&quot;] --&gt; FL{&quot;过滤与拒答&quot;}
+    FL --&gt; CTX[&quot;上下文组装&quot;] --&gt; GEN[&quot;生成&quot;] --&gt; VER[&quot;引用校验&quot;]
+</pre></div>
+<h3 id="03-可视化产物清单">0.3 可视化产物清单</h3>
+<p>你要求的可视化都放在 <code>eval/reports/</code> 下，都是静态 HTML，浏览器直接打开即可。</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>产物</th>
+<th>内容</th>
+<th>对应章节</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>parse/&lt;paper_id&gt;.html</code></td>
+<td>每页原图叠加解析框，右侧列出解析块、题注、章节路径；顶部显示规则检查结果；底部有人工判定表单，可导出 JSON</td>
+<td>A1</td>
+</tr>
+<tr>
+<td><code>chunks/&lt;paper_id&gt;.html</code></td>
+<td>按层级列出所有块，标出长度、前缀、关联的图表和引用，以及过短、过长、重复等标记</td>
+<td>A2</td>
+</tr>
+<tr>
+<td><code>router.html</code></td>
+<td>每道题的标准意图和预测意图、抽出的信号、命中的规则片段，以及混淆矩阵</td>
+<td>B1</td>
+</tr>
+<tr>
+<td><code>context/&lt;qid&gt;.html</code></td>
+<td>每次问答的上下文快照：预算条、每条证据占多少 token、哪些被保留、哪些被丢弃、最终 prompt</td>
+<td>B4</td>
+</tr>
+<tr>
+<td><code>eval_&lt;run&gt;.html</code></td>
+<td>评测报告：逐题的检索命中情况、答案、引用校验结果，以及和基线的对比</td>
+<td>C</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="04-时间预估">0.4 时间预估</h3>
+<p>按我写代码、你负责确认和人工标注来算，约 <strong>10 个工作日</strong>。其中你需要投入约 3 天的人工：确认论文清单、抽查解析和切分结果、出题并标注 16 道题、抽查校验结果。逐日安排见第 D 部分。</p>
+<hr />
+<div id="第-a-部分离线流水线" class="part">第 A 部分：离线流水线</div>
+<h2 id="a1-文档加载与解析"><span class="no">A1</span>文档加载与解析</h2>
+<h3 id="你的方案">你的方案</h3>
+<p>在评测框架里设计解析评测：引入 LLM，先由人工和 AI 共同确认一条基准线，确定解析标准；再选定一个 LLM 和提示词，按模板判断一篇文档的解析是否合格。解析结果做成 HTML 或 Markdown 供人工抽查，解析失败直接报上传异常。</p>
+<h3 id="分析">分析</h3>
+<p>方向是对的，有四处需要调整：</p>
+<ol>
+<li><strong>不能只靠 LLM 判断，要先有规则检查。</strong> 很多问题用规则就能确定地查出来，比如标题为空、没有摘要、某一页什么都没解析出来、文字覆盖率过低。规则检查免费、即时、结果稳定，适合在每次上传时都跑，作为上传门禁。LLM 判断有成本、有波动，更适合放在评测阶段，抽样检查规则查不出的问题，比如阅读顺序错乱、题注配错了图表。</li>
+<li><strong>「失败就报上传异常」要分级。</strong> 如果缺参考文献、某个题注异常也直接拒绝，用户会频繁上传失败，但这类论文其实大部分内容可用。建议分两级：严重错误拒绝上传，一般问题允许入库，但给出警告，并记录到质检报告里。</li>
+<li><strong>纯文本的 LLM 判断看不出表格错误。</strong> 表格结构有没有乱、图有没有漏，必须对照原页面才能看出来。所以人工抽查的 HTML 一定要把 PDF 原页渲染成图片，并叠加解析框。这一步比 LLM 判断更关键，所以 MVP 先做好它。用视觉模型自动判断放到后续版本。</li>
+<li><strong>需要一个客观的覆盖率指标。</strong> 用 <code>pypdf</code> 抽取 PDF 自带的文字层，和解析结果比较词的召回率。这个指标不依赖人工判断，可以发现整段漏解析的问题。</li>
+</ol>
+<h3 id="补充你不太了解的几个概念">补充：你不太了解的几个概念</h3>
+<ul>
+<li><strong>MinIO 存原件</strong>：MinIO 是对象存储，可以理解为自建的网盘。PDF 原件存在这里，前端「点击引用、打开原文、高亮」就是从这里取文件。<strong>现状是真实模式下用的还是内存假实现，服务一重启 PDF 就丢了</strong>（<code>core/container.py:76</code>）。MVP 要接上真实的 <code>MinioBlobStore</code>，并且<strong>把 MinerU 返回的整个 zip 也存进去</strong>（里面有 content_list 和 <code>images/</code> 目录下的图表截图）。这样以后调整切分策略时可以直接用存档重新切分，不用重新解析。这对反复做切分实验非常重要。</li>
+<li><strong>坐标</strong>：每个解析块都带一个 <code>bbox = [x0, y0, x1, y1]</code>，表示它在页面上的位置，前端高亮就靠它。</li>
+<li><strong>归一化</strong>有两层意思：一是坐标被换算成 0–1000 的相对值，和页面实际尺寸无关，前端按「渲染宽高 / 1000」缩放即可；二是把 MinerU 的各种块类型统一映射成项目内部的 <code>PaperIR</code> 结构，下游代码只认这个结构。</li>
+<li><strong>参考文献</strong>：论文末尾的文献列表。MinerU 只给出每条文献的原始字符串，现在只从中抽了年份。A4 节会设计怎么把它结构化，并和正文里的引用标记关联起来。</li>
+</ul>
+<h3 id="最终设计">最终设计</h3>
+<h4 id="a11-解析产物落盘与修正">A1.1 解析产物落盘与修正</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>做法</th>
+<th>改动位置</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>存档</td>
+<td>MinerU 返回的 zip 原样存入 MinIO：<code>raw/&lt;paper_id&gt;/mineru.zip</code>；<code>PaperIR</code> 存为 <code>ir/&lt;paper_id&gt;.json</code>；PDF 原件存为 <code>pdf/&lt;paper_id&gt;.pdf</code>（已有）</td>
+<td><code>core/adapters/mineru_cloud.py</code>、<code>core/adapters/real.py</code> 接上 <code>MinioBlobStore</code></td>
+</tr>
+<tr>
+<td>题注修正</td>
+<td>MinerU 的 <code>table_caption</code> / <code>chart_caption</code> 是列表，可能混入正文段落（真实样本里的表格题注第一项是一整段 &quot;In Table 3 we report…&quot;）。规则：只保留以 <code>Table N</code> / <code>Tab. N</code> / <code>表 N</code> 开头的项作为表格题注，以 <code>Figure N</code> / <code>Fig. N</code> / <code>图 N</code> 开头的项作为图题注；其余项还原成正文块，插回原位置</td>
+<td><code>content_list_to_paper_ir</code>（<code>mineru_cloud.py:75</code>）</td>
+</tr>
+<tr>
+<td>标签抽取</td>
+<td>从题注中解析出 <code>label</code>（如 <code>Table 1</code>）和编号，存进 Block</td>
+<td>同上，<code>Block</code> 新增 <code>label</code>、<code>label_no</code> 字段</td>
+</tr>
+<tr>
+<td>保留无题注的图</td>
+<td>现在图没有题注、也没有描述时会被直接丢弃（<code>add_block</code> 遇到空内容就返回）。改为保留成元素，内容为空，但仍记录坐标和图片路径</td>
+<td>同上</td>
+</tr>
+<tr>
+<td>图片</td>
+<td>记录 <code>img_path</code>，入库时把 zip 里对应的截图存到 MinIO：<code>img/&lt;paper_id&gt;/&lt;file&gt;</code></td>
+<td>同上 + Indexer</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="a12-规则检查每次上传都跑">A1.2 规则检查（每次上传都跑）</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>检查项</th>
+<th>计算方式</th>
+<th>严重错误（拒绝）</th>
+<th>警告</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P-01</td>
+<td>MinerU 调用</td>
+<td>接口是否返回成功</td>
+<td>失败</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P-02</td>
+<td>文字覆盖率</td>
+<td><code>pypdf</code> 抽出的英文词集合中，有多少比例出现在解析结果里（统一小写，去掉标点）</td>
+<td>&lt; 0.60</td>
+<td>0.60–0.85</td>
+</tr>
+<tr>
+<td>P-03</td>
+<td>标题</td>
+<td>标题非空，且不等于文件名或 paper_id</td>
+<td>—</td>
+<td>不满足</td>
+</tr>
+<tr>
+<td>P-04</td>
+<td>摘要</td>
+<td>摘要长度 ≥ 300 字符</td>
+<td>—</td>
+<td>不满足</td>
+</tr>
+<tr>
+<td>P-05</td>
+<td>章节结构</td>
+<td>至少识别出 3 个带编号的章节</td>
+<td>—</td>
+<td>不满足</td>
+</tr>
+<tr>
+<td>P-06</td>
+<td>页面覆盖</td>
+<td>每一页至少有 1 个块（空白页除外）</td>
+<td>超过 30% 的页为空</td>
+<td>有空页</td>
+</tr>
+<tr>
+<td>P-07</td>
+<td>乱码率</td>
+<td>替换字符、私有区字符、不可见字符的占比</td>
+<td>&gt; 5%</td>
+<td>1%–5%</td>
+</tr>
+<tr>
+<td>P-08</td>
+<td>参考文献</td>
+<td>识别到的参考文献条数</td>
+<td>—</td>
+<td>为 0</td>
+</tr>
+<tr>
+<td>P-09</td>
+<td>题注配对</td>
+<td>有题注的表和图的比例；题注是否以 Table/Figure 开头</td>
+<td>—</td>
+<td>有题注异常</td>
+</tr>
+<tr>
+<td>P-10</td>
+<td>表格内容</td>
+<td>表格块的 HTML 非空，且至少有 2 行</td>
+<td>—</td>
+<td>不满足</td>
+</tr>
+</tbody>
+</table></div>
+<p>阈值是初始值，第 2 天用 20 篇语料的实际分布校准一次。实现为纯函数 <code>core/ingest/quality.py</code>，返回 <code>QualityReport{level: ok|warn|fail, checks: [...]}</code>。<code>POST /ingest/upload</code> 遇到 <code>fail</code> 返回 422 和具体原因，遇到 <code>warn</code> 正常入库，并在响应里附上警告。</p>
+<h4 id="a13-可视化解析报告-html">A1.3 可视化：解析报告 HTML</h4>
+<p><code>python -m eval.cli parse-report &lt;paper_id&gt;</code> 生成 <code>eval/reports/parse/&lt;paper_id&gt;.html</code>：</p>
+<ul>
+<li><strong>顶部</strong>：P-01 到 P-10 的结果，用红黄绿三色表示。</li>
+<li><strong>主体</strong>：逐页显示。左边是用 <code>pypdfium2</code> 渲染的页面图（这个库是 Apache/BSD 许可，避免用 PyMuPDF 的 AGPL 许可），图上按块类型画彩色框：正文蓝、表格橙、图绿、公式紫、参考文献灰，框上标块编号。右边按阅读顺序列出这一页的块，显示类型、章节路径、题注和内容（表格直接渲染 HTML）。鼠标悬停在右边的块上，左边对应的框会高亮。</li>
+<li><strong>底部</strong>：人工判定表单，内容是 A1.5 的检查清单，每项可选「合格 / 不合格」并填写备注；页面上有「导出 JSON」按钮，导出的文件存到 <code>eval/labels/parse/&lt;paper_id&gt;.json</code>。</li>
+</ul>
+<h4 id="a14-llm-判断评测阶段抽样跑">A1.4 LLM 判断（评测阶段抽样跑）</h4>
+<p>逐页判断：输入这一页 <code>pypdf</code> 抽出的原文和解析出的块列表（文本形式），输出结构化结果。</p>
+<pre><span class="lang">text</span><code>你是论文解析质检员。下面是同一页 PDF 的「原文文字层」和「解析结果」。
+逐项检查，只根据给出的内容判断：
+1. completeness：原文中的正文段落是否都出现在解析结果中（允许换行、连字符差异）
+2. order：解析块的阅读顺序是否与原文一致（双栏论文尤其注意）
+3. headings：章节标题是否被识别为标题，层级是否正确
+4. captions：每个表、图的题注是否正确，有没有把正文当成题注
+5. noise：是否混入页眉、页脚、页码、水印
+6. formulas：公式是否完整，有没有被拆成多段或混进正文
+每项输出 pass / fail / na，以及一句理由。
+输出 JSON：{&quot;checks&quot;: {&quot;completeness&quot;: {&quot;label&quot;: &quot;...&quot;, &quot;reason&quot;: &quot;...&quot;}, ...}, &quot;overall&quot;: &quot;pass|fail&quot;}
+
+【原文文字层】
+{page_text}
+
+【解析结果】
+{blocks}
+</code></pre>
+<p>模型选用小模型档。LLM 判断不进入上传流程，只在评测和抽查时运行。</p>
+<h4 id="a15-基准线的确立流程">A1.5 基准线的确立流程</h4>
+<ol>
+<li>我对 20 篇语料都生成解析报告，并跑完规则检查和 LLM 判断。</li>
+<li>你按分层抽样挑 5 篇（规则检查结果为 ok、warn 的都要有，单栏和双栏排版都要有），在 HTML 里逐页做人工判定，大约每篇 15 分钟。</li>
+<li>我计算 LLM 判断和你判断的一致率。<strong>每一项检查的一致率 ≥ 80% 才启用这一项的 LLM 判断</strong>；不达标就修改提示词，最多改两轮，仍不达标的项只保留人工抽查。</li>
+<li>把最终的阈值、检查项和提示词版本写进 <code>eval/standards/parse_v1.md</code>，这就是<strong>解析标准 v1</strong>。</li>
+</ol>
+<hr />
+<h2 id="a2-切分策略"><span class="no">A2</span>切分策略</h2>
+<h3 id="你的方案-1">你的方案</h3>
+<p>L0、L1、L2 暂时按现有方式切分，保证一个基准线；重点关注 L3。要求切分结果可视化，最终确定一版标准，做到 LLM 自动判断加人工抽查。</p>
+<h3 id="分析-1">分析</h3>
+<p>L0 基本没问题。L1 和 L2 其实有四个已经确认的问题（R1 到 R4），必须先修，否则基准线就建立在错误的数据上。L3 的问题比预想的更具体：真实样本里，表格块的检索文本只有 HTML，<strong>不包含题注</strong>；公式块是纯 LaTeX，<strong>不包含上下文</strong>。用户问「PI 在 PG19 上的困惑度」时，这两类块几乎不可能被语义检索命中。</p>
+<p>关于「L3 怎么切」：图、表、公式本身就是一个完整单元，不需要再切。真正要解决的是<strong>它们的检索文本由什么组成</strong>，以及<strong>它们和正文怎么关联</strong>。图表存在哪个库，放在 A4 节一起说。</p>
+<h3 id="最终设计-1">最终设计</h3>
+<h4 id="a21-r1小数和缩写被切断">A2.1 R1：小数和缩写被切断</h4>
+<ul>
+<li><strong>问题</strong>：分句规则 <code>(?&lt;=[。！？.!?])\s*</code> 遇到任何句点都会切，切完又用空格拼回去，于是 <code>3.2</code> 变成了 <code>3. 2</code>。</li>
+<li><strong>做法</strong>：新建 <code>core/text/sentences.py</code>，切分和引用校验共用这一个分句函数。
+<ul>
+<li>中文的「。！？」直接切。</li>
+<li>英文的「. ! ?」只有同时满足下面两个条件才切：后面跟着空白，空白后面是大写字母、中文字符、引号、括号或文本结尾；句点前面的词不在缩写表里。缩写表包括 <code>e.g. i.e. et al. Fig. Eq. Tab. Sec. vs. cf. No. approx. etc.</code>。</li>
+<li>数字之间的点（<code>\d\.\d</code>）永远不切。</li>
+<li><strong>用原文的位置区间切片返回</strong>，不再用空格重新拼接，保证切分前后文字逐字一致。</li>
+</ul>
+</li>
+<li><strong>测试用例</strong>：<code>3.2</code>、<code>e.g. on PG19</code>、<code>et al. (2023)</code>、<code>Fig. 3 shows</code>、<code>v1.5</code>、<code>10^3.</code>、中英混排、以引用标记结尾的句子 <code>... [12].</code>。</li>
+<li><strong>影响</strong>：修复后需要重新入库。数值类论断的引用校验会恢复正常。</li>
+</ul>
+<h4 id="a22-r2l1-和-l2-内容重复">A2.2 R2：L1 和 L2 内容重复</h4>
+<ul>
+<li><strong>问题</strong>：一节只有一段时，L1 和 L2 的文本几乎一样，会同时进入 top-k。</li>
+<li><strong>做法</strong>分两部分：
+<ol>
+<li><strong>L1 改为章节卡片</strong>：内容是章节路径，加上小模型生成的英文摘要（不超过 120 词）。生成失败时，退回为章节的前 250 个 token。L1 不再是整节原文，长度也就自然受控了，这同时解决了 R3。</li>
+<li><strong>按层级检索</strong>：Qdrant 给 <code>level</code> 字段建 payload 索引。快速问答默认只检索 L2 和 L3；问题意图为 <code>survey</code> 或者走深度研究时，才加上 L0 和 L1。另外在 RRF 融合之后，按 <code>block_id</code> 的交集和文本包含关系去一次重：同一来源只保留排名最靠前的一条。</li>
+</ol>
+</li>
+</ul>
+<h4 id="a23-r3l1-没有长度上限">A2.3 R3：L1 没有长度上限</h4>
+<p>随着 A2.2 改成章节卡片，L1 的长度上限变成 200 token 左右。另外在所有块进入 embedding 之前加一道硬性检查：超过 2000 token 的块记警告，并按句子边界截断。正常情况下 L2 和 L3 都不会触发。</p>
+<h4 id="a24-r4正文块过短">A2.4 R4：正文块过短</h4>
+<p>真实样本里的正文块大多在 90 到 240 token 之间，列表项是单独的块，标题后面的一两行也是单独的块，单看语义不完整。</p>
+<ul>
+<li><strong>做法</strong>：同一章节内，相邻的正文块按阅读顺序合并，目标长度 350 token，下限 150、上限 500。合并过程中如果下一块会让长度超过上限，就在句子边界处断开。不同章节之间不合并。</li>
+<li><strong>重叠</strong>：相邻两个 L2 块之间重叠 1 句话，大约是 10% 到 15% 的长度。</li>
+<li><strong>溯源</strong>：一个 L2 块可能来自多个解析块，所以 <code>Provenance</code> 增加 <code>block_ids: list[str]</code> 字段，<code>bboxes</code> 合并各块的坐标。前端高亮时依次高亮所有框。</li>
+<li><strong>短块兜底</strong>：如果一节合并完总共还不到 150 token，就作为一个块保留，不跨节借内容。</li>
+</ul>
+<h4 id="a25-l3-元素块的设计">A2.5 L3 元素块的设计</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>检索文本由什么组成</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表格</td>
+<td><code>Table 1: &lt;题注&gt;</code> + 表格转成 Markdown 行（超过 40 行时只保留表头和前 40 行，完整内容放在元素库里）+ 正文中提到这张表的句子（最多 3 句）</td>
+<td><code>Table 1: Evaluation perplexity on PG19 ... | Size | Method | 2048 | ...</code></td>
+</tr>
+<tr>
+<td>图</td>
+<td><code>Figure 1: &lt;题注&gt;</code> + 图片描述（MVP 阶段为空，P1 用视觉模型生成）+ 正文中提到这张图的句子（最多 3 句）</td>
+<td>题注为空时，检索文本就只有提及句；提及句也没有时，这张图不进向量库，但仍保存在元素库里，可以按编号直接取</td>
+</tr>
+<tr>
+<td>公式</td>
+<td>公式编号（如果有）+ LaTeX + 公式前一句和后一句正文</td>
+<td><code>Eq. (3): f(x, m) = ... ; where θ_i = ...</code></td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>「提及句」通过正则从正文块中找出：<code>(Table|Tab\.|Figure|Fig\.|Equation|Eq\.|表|图|公式)\s*\(?(\d+)\)?</code>。找到后，把这句话所在的 L2 块 id 记到元素的 <code>mention_chunk_ids</code> 里，同时把元素标签记到这个 L2 块的 <code>mentions</code> 里，形成双向关联。</li>
+<li><strong>Contextual 前缀</strong>：只给 L2 块生成，<strong>语言改为和论文一致</strong>（英文论文用英文前缀）。现在的提示词是中文的，所以英文正文前面拼的是中文前缀，导致同一个块的检索文本里中英文混杂。前缀用哪种语言，作为一项消融实验（C4）来验证。</li>
+</ul>
+<h4 id="a26-切分可视化与切分标准">A2.6 切分可视化与切分标准</h4>
+<p><code>python -m eval.cli chunk-report &lt;paper_id&gt;</code> 生成 <code>eval/reports/chunks/&lt;paper_id&gt;.html</code>：</p>
+<ul>
+<li><strong>统计区</strong>：各层块的数量；L2 的长度分布直方图；过短（&lt; 150）、过长（&gt; 500）、重复的块分别有几个。</li>
+<li><strong>列表区</strong>：按层级分组列出每一块，显示 id、章节路径、token 数、上下文前缀（灰色字）、正文、关联的元素（<code>mentions</code>）、关联的参考文献（<code>cites</code>）、来源的解析块。点击来源可以跳转到对应的解析报告。</li>
+<li><strong>检查标记</strong>，规则自动计算：</li>
+</ul>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>检查</th>
+<th>规则</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C-01</td>
+<td>长度</td>
+<td>L2 的长度在 150–500 之间</td>
+</tr>
+<tr>
+<td>C-02</td>
+<td>边界</td>
+<td>块的开头不是小写字母、逗号这类句子中间的位置；结尾是句末标点</td>
+</tr>
+<tr>
+<td>C-03</td>
+<td>数字完整</td>
+<td>块里没有「数字. 数字」这种被切断的小数</td>
+</tr>
+<tr>
+<td>C-04</td>
+<td>去重</td>
+<td>和其他块的文本相似度 &lt; 0.9</td>
+</tr>
+<tr>
+<td>C-05</td>
+<td>元素文本</td>
+<td>表格和图的检索文本里包含题注或提及句</td>
+</tr>
+<tr>
+<td>C-06</td>
+<td>关联</td>
+<td>有题注的表和图，至少被一个 L2 块提到</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>LLM 判断</strong>（抽样）：随机抽 30 个 L2 块和全部 L3 块，判断三项：①<strong>自足性</strong>：脱离上下文能不能看懂这块在讲什么；②<strong>完整性</strong>：有没有把一个论点从中间切开；③<strong>元素可检索性</strong>：单看检索文本，能不能知道这张表或图是关于什么的。人工抽查同一批块，一致率 ≥ 80% 后，写入 <code>eval/standards/chunk_v1.md</code>，作为<strong>切分标准 v1</strong>。</li>
+</ul>
+<hr />
+<h2 id="a3-embedding"><span class="no">A3</span>Embedding</h2>
+<h3 id="你的方案-2">你的方案</h3>
+<p>先解决中英文平衡问题，选一个合适的模型。缓存、查询、备选暂时不考虑。</p>
+<h3 id="先解释-bge-m3-的处理方式">先解释 bge-m3 的处理方式</h3>
+<p>bge-m3 是一个模型，一次计算能同时输出三种表示：</p>
+<ol>
+<li><strong>稠密向量</strong>：1024 维，表达语义。跨语言能力较好，中文问题能找到英文段落。</li>
+<li><strong>学习型稀疏向量</strong>：给文本中每个 token 打一个权重，类似关键词匹配，但权重是模型学出来的。</li>
+<li><strong>多向量</strong>（ColBERT）：项目没有用到。</li>
+</ol>
+<p><strong>但是，硅基流动的 API 只返回稠密向量。</strong> 所以项目里的稀疏向量不是 bge-m3 产生的，而是 <code>bm25_sparse.py</code> 里一个自己写的哈希编码器。它只认英文字母和数字，所以中文查询的稀疏向量是空的（<span class="mark-ok">已实测</span>）。</p>
+<h3 id="分析-2">分析</h3>
+<p>「换个更好的模型」只能解决一半问题：</p>
+<ul>
+<li><strong>稠密检索</strong>：换模型确实有用。bge-m3 本身就支持跨语言，但有更强的选择可以比较。</li>
+<li><strong>稀疏检索</strong>：换什么模型都没用。关键词匹配的原理决定了，中文问题里的「困惑度」永远匹配不上英文论文里的 &quot;perplexity&quot;。语料以英文论文为主，所以中文提问时，稀疏这一路注定没有结果。<strong>真正的解法是把中文问题翻译成英文查询，再去做稀疏检索。</strong></li>
+</ul>
+<h3 id="最终设计-2">最终设计</h3>
+<h4 id="a31-稠密向量候选模型对比用评测数据决定">A3.1 稠密向量：候选模型对比，用评测数据决定</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>候选</th>
+<th>维度</th>
+<th>最大输入</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>BAAI/bge-m3</code>（基线）</td>
+<td>1024</td>
+<td>8192</td>
+<td>现有方案，硅基流动 .cn 平台提供</td>
+</tr>
+<tr>
+<td><code>Qwen/Qwen3-Embedding-4B</code></td>
+<td>通过 <code>dimensions</code> 参数设为 1024（默认 2560）</td>
+<td>32768</td>
+<td>硅基流动提供；支持查询指令；官方报告的多语言检索能力强于 bge-m3</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li><strong>查询指令</strong>：Qwen3-Embedding 的查询需要加一段任务说明，文档端不加。格式为 <code>Instruct: Given a question about academic papers, retrieve passages from English research papers that answer it\nQuery: {问题}</code>。</li>
+<li><strong>维度</strong>：两个模型都用 1024 维，方便放在同一套代码里比较。Qwen3 的 1024 维是通过 MRL 截取前 1024 维，向量需要重新做 L2 归一化。</li>
+<li><strong>每个模型单独建一个 Qdrant 集合</strong>（如 <code>eval_bge_m3</code>、<code>eval_qwen3_4b</code>），向量维度不同的模型不能混在一个集合里。</li>
+<li><strong>怎么判断</strong>：16 道题每道都有中英两个版本（见 C2），分别算两个指标：Recall@10 的平均值，以及中英差距 <code>Recall@10(英文版) − Recall@10(中文版)</code>。<strong>中英差距越小，说明中英文越平衡。</strong> 选择平均值更高、差距更小的模型；两个指标结论不一致时，优先看中文版的 Recall@10，因为用户主要用中文提问。</li>
+<li>注意：硅基流动会调整上架的模型，第 1 天先用实际的 key 调一次，确认这两个模型都能用。</li>
+</ul>
+<h4 id="a32-稀疏向量改成真正的-bm25">A3.2 稀疏向量：改成真正的 BM25</h4>
+<ul>
+<li><strong>分词</strong>：
+<ul>
+<li>英文：小写；保留带连字符或版本号的术语，比如 <code>llama-2</code>、<code>gpt-3.5</code>、<code>bge-m3</code>（现在的正则会把 <code>gpt-3.5</code> 拆成 <code>gpt</code>、<code>3</code>、<code>5</code>）；去掉一个小的英文停用词表；MVP 不做词干还原。</li>
+<li>中文：用 <code>jieba</code> 的搜索模式分词。只有在论文本身是中文、或者查询里有中文时才会用到。</li>
+</ul>
+</li>
+<li><strong>文档端权重</strong>：BM25 的词频部分，<code>tf·(k1+1) / (tf + k1·(1 − b + b·dl/avgdl))</code>，取 <code>k1 = 1.2</code>、<code>b = 0.75</code>。<code>avgdl</code>（平均文档长度）在每次全量入库时计算，存到 <code>index_meta.json</code>。</li>
+<li><strong>IDF</strong>：交给 Qdrant 在服务端计算。建集合时设置 <code>SparseVectorParams(modifier=Modifier.IDF)</code>。现在的 compose 文件用的是 <code>qdrant:latest</code>，支持这个功能。</li>
+<li><strong>查询端权重</strong>：每个不重复的词权重都是 1，Qdrant 自动乘上 IDF。</li>
+</ul>
+<h4 id="a33-跨语言查询翻译">A3.3 跨语言：查询翻译</h4>
+<ul>
+<li><strong>检测</strong>：问题中中文字符的比例 &gt; 30%，就判定为中文问题。</li>
+<li><strong>翻译</strong>：用小模型把问题改写成英文检索查询。要求保留英文术语和缩写原样（如 <code>RoPE</code>、<code>PG19</code>），把中文术语译成论文里的常用说法，比如「困惑度」译成 <code>perplexity</code>、「位置插值」译成 <code>position interpolation</code>；不要补充问题里没有的信息。</li>
+<li><strong>检索组合</strong>：中文问题共跑 3 路：稠密（中文原文）、稠密（英文翻译）、稀疏（英文翻译）。英文问题只跑 2 路。最后统一做 RRF 融合。</li>
+<li><strong>重排</strong>：用原始的中文问题，因为重排模型本身支持多语言，而且最终回答针对的是原问题。</li>
+</ul>
+<h4 id="a34-重排模型补充">A3.4 重排模型（补充）</h4>
+<p>同样做一次对比：<code>BAAI/bge-reranker-v2-m3</code>（基线）和 <code>Qwen/Qwen3-Reranker-4B</code>。后者支持 <code>instruction</code> 参数，官方报告的检索指标更高，但价格也更高。决定方式和 A3.1 一样。</p>
+<h4 id="a35-参数汇总">A3.5 参数汇总</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>L2 块目标长度</td>
+<td>350 token（范围 150–500）</td>
+<td>远低于两个模型的输入上限</td>
+</tr>
+<tr>
+<td>入库批大小</td>
+<td>32 条一批</td>
+<td>以硅基流动接口的实际限制为准，第 1 天验证</td>
+</tr>
+<tr>
+<td>距离</td>
+<td>余弦</td>
+<td>向量做 L2 归一化</td>
+</tr>
+<tr>
+<td>BM25</td>
+<td>k1 = 1.2，b = 0.75，IDF 由服务端计算</td>
+<td>—</td>
+</tr>
+<tr>
+<td>中文判定</td>
+<td>中文字符占比 &gt; 30%</td>
+<td>—</td>
+</tr>
+<tr>
+<td>Contextual 前缀语言</td>
+<td>和论文一致</td>
+<td>做消融验证</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="a4-库与索引图表公式引用的完整设计"><span class="no">A4</span>库与索引：图、表、公式、引用的完整设计</h2>
+<h3 id="你的方案-3">你的方案</h3>
+<p>图和表应该放在同一个库里，参考文献放 Neo4j。关键是这些内容如何被准确引用：用户提问时，规则判断要取这些内容，怎么保证取得到。另外，图一般出现在一段话的后面或中间，怎么判断用户想要的是图，这是个难题。规则匹配也需要完善。</p>
+<h3 id="分析-3">分析</h3>
+<ul>
+<li><strong>「图和表放在同一个库」是对的。</strong> 图、表、公式都是「论文中的元素」，属性几乎相同：编号、题注、页码、坐标、截图、所在章节、哪些段落提到了它。放在一张元素表里，按编号查询、前端展示、关联都只需要一套逻辑。</li>
+<li><strong>参考文献只放 Neo4j 不够。</strong> 图数据库适合做「谁引用了谁」这类关系查询，但参考文献本身的字段（作者、年份、标题）需要做模糊匹配和按字段查询，这更适合放在 Postgres。建议：<strong>文献条目放 Postgres，引用关系放 Neo4j</strong>，两者用 <code>ref_id</code> 关联。</li>
+<li><strong>「怎么判断用户想要图」不需要猜图的意图。</strong> 换个思路：给每张图一段能被检索到的文字（题注、提及它的句子，以后再加图片描述），图就变成了普通的可检索内容。再加两条确定性的路径：用户说了编号就直接按编号取；正文段落被检索到时，把它提到的图表一起带上。这样，绝大多数需要图表的场景都能覆盖到，不依赖意图判断是否准确。</li>
+</ul>
+<h3 id="最终设计-3">最终设计</h3>
+<h4 id="a41-存储分工">A4.1 存储分工</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>存储</th>
+<th>存什么</th>
+<th>新增或修改</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Qdrant</td>
+<td>L0 到 L3 所有块的向量；payload 增加 <code>level</code>、<code>kind</code>（text/table/figure/equation）、<code>label</code>、<code>mentions</code>、<code>cites</code>、<code>block_ids</code>、<code>lang</code>；给 <code>level</code>、<code>kind</code>、<code>paper_id</code>、<code>collection</code> 建 payload 索引</td>
+<td>修改 <code>qdrant_store.py</code></td>
+</tr>
+<tr>
+<td>Postgres <code>papers</code></td>
+<td>论文登记：paper_id、标题、年份、文献库、<strong>别名</strong>（如 <code>YaRN</code>、<code>PI</code>）、提出的方法、用到的数据集。现在是内存实现，重启就丢</td>
+<td>新增，替换 <code>InMemoryPaperRegistry</code></td>
+</tr>
+<tr>
+<td>Postgres <code>paper_elements</code></td>
+<td>图、表、公式：<code>element_id</code>、paper_id、kind、label、label_no、题注、内容（HTML 或 LaTeX）、页码、坐标、截图在 MinIO 的路径、章节路径、<code>mention_chunk_ids</code>、<code>context_text</code></td>
+<td>新增</td>
+</tr>
+<tr>
+<td>Postgres <code>result_rows</code></td>
+<td>表格数值行。<strong>增加 <code>element_id</code> 和 <code>conditions</code> 字段</strong>。真实样本中的 PI 表格，数值取决于「评测长度 2048、4096、8192……」这个条件，现在的四元组会把这个条件丢掉</td>
+<td>修改</td>
+</tr>
+<tr>
+<td>Postgres <code>paper_references</code></td>
+<td>参考文献条目：<code>ref_id</code>、paper_id、序号、原始字符串、作者列表、第一作者姓氏、年份、标题、规范化标题、arXiv id 或 DOI、<code>linked_paper_id</code>（匹配到库内论文时填写）</td>
+<td>新增</td>
+</tr>
+<tr>
+<td>Neo4j</td>
+<td>节点 <code>(:Work {id, title_norm, year, in_library})</code>，库内论文和库外文献都是 Work；边 <code>(:Work)-[:CITES {ref_id, n_contexts}]-&gt;(:Work)</code></td>
+<td>修改 <code>neo4j_graph.py</code></td>
+</tr>
+<tr>
+<td>MinIO</td>
+<td>PDF 原件、MinerU 原始 zip、图表截图、PaperIR JSON</td>
+<td>接入真实实现</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="a42-入库时建立关联">A4.2 入库时建立关联</h4>
+<div class="diagram"><pre class="mermaid">flowchart LR
+  REF[&quot;参考文献原文&quot;] --&gt;|小模型批量结构化&lt;br/&gt;每次约 30 条| PR[&quot;paper_references&quot;]
+  PR --&gt;|规范化标题匹配&lt;br/&gt;相似度 ≥ 0.9| LINK[&quot;linked_paper_id&lt;br/&gt;库内论文互相连通&quot;]
+  TXT[&quot;正文 L2 块&quot;] --&gt;|&quot;数字式 [12] [3, 5-7]&lt;br/&gt;作者年份式 (Su et al., 2021)&quot;| CITE[&quot;块的 cites 字段&quot;]
+  CITE --&gt; PR
+  TXT --&gt;|&quot;Table 1 / Fig. 2 / Eq. (3) / 表 1 / 图 2&quot;| MEN[&quot;块的 mentions 字段&quot;]
+  MEN --&gt; EL[&quot;paper_elements.mention_chunk_ids&quot;]
+  PR --&gt; NEO[&quot;Neo4j CITES 边&quot;]
+</pre></div>
+<ul>
+<li><strong>参考文献结构化</strong>：用小模型把原始字符串批量解析成作者、年份、标题、arXiv id 或 DOI，输出 JSON。规则辅助：年份取最后一个四位数年份，arXiv id 用正则提取。</li>
+<li><strong>正文引用标记的识别</strong>，两种格式都要支持：
+<ul>
+<li>数字式 <code>[12]</code>、<code>[3, 5–7]</code>：按文献列表的序号对应。</li>
+<li>作者年份式 <code>(Su et al., 2021)</code>、<code>Vaswani et al. (2017)</code>：用第一作者姓氏加年份，去匹配文献条目。同一姓氏和年份出现多条时，用 <code>2021a</code>、<code>2021b</code> 区分；还区分不了，就关联到所有候选并标记为「歧义」。</li>
+<li>真实样本用的是作者年份式（附录 A.2）。</li>
+</ul>
+</li>
+<li><strong>库内互联</strong>：用规范化标题（小写、去掉标点和多余空格）匹配库内论文，相似度 ≥ 0.9 就填 <code>linked_paper_id</code>。这样库内论文之间不需要任何外部 API 就能连上引用边。用 Semantic Scholar 或 OpenAlex 补全库外文献的 id，放到 P1。</li>
+<li><strong>论文卡片</strong>（补充）：入库时用小模型为每篇论文抽取一张卡片：简称和别名、提出的方法、使用的数据集、评测指标，存进 <code>papers</code> 表。<strong>这张卡片会被用在三个地方</strong>：B1 识别问题里提到的是哪篇论文；B2 表格检索时规范化方法名和数据集名；B2 引用图检索时确定种子论文。</li>
+</ul>
+<h4 id="a43-怎么保证图表和引用被取到四条路径">A4.3 怎么保证图表和引用被取到：四条路径</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>什么时候触发</th>
+<th>怎么做</th>
+<th>保证程度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>① 标签直取</td>
+<td>问题里出现编号，如「表 3」「Figure 2」「公式 (4)」</td>
+<td>解析出类型和编号，在 <code>paper_elements</code> 里按 <code>(论文范围, kind, label_no)</code> 直接查。论文范围按优先级确定：用户指定的论文 → 问题里提到的论文别名 → 当前文献库。范围内有多篇论文都有「表 3」时，按问题和题注的相似度排序，最多返回 3 个，并在回答里说明有歧义</td>
+<td>确定性的，只要解析出了编号就一定能取到</td>
+</tr>
+<tr>
+<td>② 数值行查询</td>
+<td>数值信号（B1）</td>
+<td>见 B2.2</td>
+<td>依赖槽位抽取的准确度</td>
+</tr>
+<tr>
+<td>③ 元素向量检索</td>
+<td>默认就开启（L3 参与检索）；有数值或图表信号时，<strong>额外</strong>跑一路只检索 L3 的稠密检索，作为单独一路参与 RRF 融合</td>
+<td>依靠 A2.5 设计的检索文本</td>
+<td>依赖检索文本的质量</td>
+</tr>
+<tr>
+<td>④ 提及扩展</td>
+<td>重排之后</td>
+<td>前 k 条证据里如果有 L2 块，并且它的 <code>mentions</code> 不为空，就把被提到的元素作为「附带证据」一起带上，同一个 L3 元素只带一次，元素也要计入 B4 的 token 预算。有数值或图表信号时一定带；没有信号时，只在预算有剩余时才带</td>
+<td>确定性的，只要正文提到了元素就能带上</td>
+</tr>
+</tbody>
+</table></div>
+<p>引用相关的问题走 B2.3 的引用图路径。</p>
+<h4 id="a44-规则机制的完善和-b1-共用">A4.4 规则机制的完善（和 B1 共用）</h4>
+<p>信号抽取用的正则统一放在 <code>core/retrieval/signals.py</code>：</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>信号</th>
+<th>规则（不区分大小写）</th>
+<th>需要避免的误判</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表格编号</td>
+<td><code>(?&lt;![代发列外])表\s*(\d+)</code>、`\btab(?:le</td>
+<td>.)\s*(\d+)`</td>
+</tr>
+<tr>
+<td>图编号</td>
+<td><code>(?&lt;![意试地])图\s*(\d+)</code>、`\bfig(?:ure</td>
+<td>.)?\s*(\d+)`</td>
+</tr>
+<tr>
+<td>公式编号</td>
+<td><code>(公式|方程)\s*[（(]?\s*(\d+)</code>、`\beq(?:uation</td>
+<td>.)?\s*[（(]?(\d+)`</td>
+</tr>
+<tr>
+<td>章节</td>
+<td><code>第\s*(\d+)\s*[节章]</code>、<code>\bsection\s*(\d+(?:\.\d+)*)</code>、<code>§\s*\d+</code>、<code>附录\s*[A-Z]</code>、<code>\bappendix\s*[A-Z]</code></td>
+<td>—</td>
+</tr>
+<tr>
+<td>数值</td>
+<td>中文：困惑度、准确率、精度、召回率、得分、分数、指标、多少、提升了、下降了、倍、百分之、最高、最低；英文：perplexity、ppl、accuracy、f1、em、bleu、rouge、score、how much、how many、<code>\d+(\.\d+)?\s*%</code>；<strong>删除单独的 <code>best</code></strong>，改成 <code>best (score|result|performance)</code></td>
+<td>「best practices」被判成数值</td>
+</tr>
+<tr>
+<td>图表需求</td>
+<td>示意图、架构图、曲线、趋势图、可视化、画了、figure、plot、diagram、illustrat</td>
+<td>—</td>
+</tr>
+<tr>
+<td>引用关系</td>
+<td>引用了、被引、引用自、相关工作、后续工作、基于……改进、对比基线、cite、cited、related work、follow-up、builds on、baseline</td>
+<td>—</td>
+</tr>
+<tr>
+<td>论文提及</td>
+<td>问题中出现 <code>papers</code> 表里任意一篇论文的别名或标题（不区分大小写，按词边界匹配）</td>
+<td>很短的别名，比如两个字母的缩写，必须按词边界匹配</td>
+</tr>
+</tbody>
+</table></div>
+<p>所有规则都写进单测，测试用例就是附录 A.3 里的这批问题，外加你出的 16 道题。</p>
+<hr />
+<div id="第-b-部分在线流水线" class="part">第 B 部分：在线流水线</div>
+<h2 id="b1-意图路由"><span class="no">B1</span>意图路由</h2>
+<h3 id="你的方案-4">你的方案</h3>
+<p>暂时保持四种意图规则不变，但要能可视化地看到问题有没有被正确分类。</p>
+<h3 id="分析-4">分析</h3>
+<p>保持四种意图没问题。但实测发现了两类问题，不改的话会直接影响后面的检索：</p>
+<ol>
+<li><strong>漏判和误判</strong>：「图 2」「公式 (3)」「Eq. 5」「第 3 节」都判成了 <code>factoid</code>；「这代表 3 种……」被误判成 <code>paper_specific</code>；「best practices」被误判成 <code>numeric</code>；「PI 在 PG19 上的困惑度」判成了 <code>factoid</code>，因为数值规则里没有「困惑度」这个中文词（附录 A.3）。</li>
+<li><strong>单一意图会互相遮蔽</strong>：「表 3 里 YaRN 的困惑度」先命中 <code>paper_specific</code>，于是不再是 <code>numeric</code>，而表格检索只在 <code>numeric</code> 时启用，结果这个最需要表格的问题反而没走表格检索。</li>
+</ol>
+<h3 id="最终设计-4">最终设计</h3>
+<ul>
+<li><strong>意图仍然是四种</strong>，优先级不变，只修正规则（A4.4）。</li>
+<li><strong>新增「信号」</strong>：和意图互相独立，一个问题可以同时有多个信号。信号包括：<code>labels</code>（编号列表）、<code>numeric</code>、<code>figure</code>、<code>citation</code>、<code>papers</code>（提到的论文）、<code>lang</code>（zh/en）。<strong>检索路径改为由信号决定，不再由意图决定</strong>；意图只决定检索哪些层级（<code>survey</code> 时加上 L0 和 L1），以及要不要建议用户切换到深度研究。</li>
+</ul>
+<pre><span class="lang">python</span><code>@dataclass
+class RouteResult:
+    intent: QueryIntent                   # 四选一，保留
+    labels: list[ElementRef]              # 如 [(&quot;table&quot;, 3)]
+    numeric: bool
+    figure: bool
+    citation: bool
+    papers: list[str]                     # 命中的 paper_id
+    lang: Literal[&quot;zh&quot;, &quot;en&quot;]
+    matched: list[tuple[str, str]]        # (规则名, 命中的原文片段)，用于可视化
+</code></pre>
+<ul>
+<li><strong>可视化</strong>：<code>python -m eval.cli route-report</code> 生成 <code>eval/reports/router.html</code>：
+<ul>
+<li>用 16 道题的中英两个版本（32 条），加上附录 A.3 的边界用例；</li>
+<li>每行显示：问题、标准意图、预测意图、各个信号、命中的规则片段（在原问题里高亮），预测和标准不一致的行标红；</li>
+<li>页面顶部是 4×4 的混淆矩阵和各信号的准确率；</li>
+<li>另外提供 <code>python -m eval.cli route &quot;任意问题&quot;</code>，在命令行里即时查看一个问题的路由结果。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h2 id="b2-混合检索"><span class="no">B2</span>混合检索</h2>
+<h3 id="b21-每次检索的执行顺序">B2.1 每次检索的执行顺序</h3>
+<ol>
+<li>路由：得到意图和信号。</li>
+<li>查询准备：中文问题补一份英文翻译（A3.3）。</li>
+<li>并发跑各路召回：稠密、稀疏（固定开启）；标签直取（有编号时）；数值行查询（有数值信号时）；只检索 L3 的稠密检索（有数值或图表信号时）。</li>
+<li>引用图检索（有引用信号时），见 B2.3。它的「证据锚定」模式要用到第一轮的结果，所以排在第 3 步之后。</li>
+<li>RRF 融合（k = 60）后去重（A2.2）。<strong>标签直取的结果不参与排序，直接排在最前面</strong>，因为用户明确点了名。</li>
+<li>重排后取 top_k。</li>
+<li>提及扩展（A4.3 的路径 ④）。</li>
+</ol>
+<h3 id="b22-数值行检索替换现在整句模糊匹配的做法">B2.2 数值行检索（替换现在整句模糊匹配的做法）</h3>
+<ul>
+<li><strong>问题</strong>：现在是把整个问题当作一个字符串，去匹配方法名、数据集名或指标名中的任意一个，只有某个字段刚好包含整个问题时才会命中，实际上几乎不可能命中。</li>
+<li><strong>新做法</strong>：
+<ol>
+<li><strong>槽位抽取</strong>：用小模型从问题中抽出 <code>{method, dataset, metric, conditions}</code>，每个槽位都可以为空。提示词里附上当前文献库所有论文卡片中的方法名和数据集名，让模型尽量映射到库里已有的名称。</li>
+<li><strong>规范化</strong>：方法名去掉括号里的超参（已有 <code>normalize_method</code>），统一小写，去掉连字符和空格，再通过论文卡片的别名表映射到标准名称，例如 <code>position interpolation</code> 映射为 <code>pi</code>。</li>
+<li><strong>查询</strong>：Postgres 开启 <code>pg_trgm</code> 扩展，按「方法相似度 + 数据集相似度 + 指标相似度」打分，只要有一个槽位不为空就可以查，返回分数最高的 20 行。</li>
+<li><strong>证据文本</strong>：<code>[Table 1 · &lt;论文简称&gt;] method=PI, dataset=PG19, metric=perplexity, eval_len=8192 → 7.10</code>，溯源信息指向表格元素，前端可以高亮整张表。</li>
+<li><strong>同时带上整张表</strong>：命中的行所属的表格元素也作为证据加入，让生成模型能看到完整的对比和条件。</li>
+</ol>
+</li>
+<li><strong>降级</strong>：所有槽位都抽不出来时跳过这一路，在 trace 里记录 <code>table_skipped: no_slots</code>。路径 ③（元素向量检索）仍然在跑，所以表格内容不会因此完全找不到。</li>
+</ul>
+<h3 id="b23-引用图检索mvp-设计与降级">B2.3 引用图检索：MVP 设计与降级</h3>
+<p>你的问题是：这一路应该针对用户的问题做多跳，还是针对找到的证据做多跳？种子论文不在库里时怎么办？</p>
+<p><strong>结论：两种都要，但要按问题类型区分，而且种子论文不在库里时，应该降级为「引文上下文」，不能用 LLM 的通用知识兜底。</strong></p>
+<h4 id="两种模式">两种模式</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>模式</th>
+<th>适用的问题</th>
+<th>种子怎么来</th>
+<th>怎么检索</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A 问题锚定</td>
+<td>问题点名了一篇工作，比如「哪些论文引用了 PI」「YaRN 引用了哪些位置编码的工作」</td>
+<td>用论文卡片的别名和 <code>paper_references</code> 的标题、作者，匹配问题里点名的工作；匹配不到时，用小模型从问题里抽出工作名称再匹配一次</td>
+<td>「谁引用了它」：在库里找 <code>cites</code> 包含该工作的 L2 块，也就是其他论文提到它的那几句话；「它引用了谁」：取它的参考文献，库内的就检索那篇论文的 L0 和相关段落，库外的就返回文献条目</td>
+</tr>
+<tr>
+<td>B 证据锚定</td>
+<td>有引用信号，但没点名具体工作，比如「RoPE 外推有哪些相关工作」；以及 <code>survey</code> 意图和深度研究</td>
+<td>取第一轮重排结果前 3 条证据所在的论文</td>
+<td>在 Neo4j 中扩展 1 跳，取<strong>库内</strong>的邻居论文，在这些论文范围内跑稠密检索，结果作为单独一路参与 RRF</td>
+</tr>
+</tbody>
+</table></div>
+<h4 id="降级规则">降级规则</h4>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>情况</th>
+<th>处理方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>被点名的工作在库内</td>
+<td>正常走模式 A</td>
+</tr>
+<tr>
+<td>被点名的工作<strong>不在库内</strong>，但被库内论文引用过</td>
+<td>返回引用它的那些句子（引文上下文）和它的文献条目，证据上标注「库外文献，只有引文信息」；回答末尾提示「可导入该论文以获得完整内容」，同时在 <code>done</code> 事件里返回 <code>missing_works</code> 列表</td>
+</tr>
+<tr>
+<td>被点名的工作在库内外都找不到</td>
+<td>跳过引用图这一路，trace 里记录 <code>graph_skipped: work_not_found</code>，其他检索路正常进行</td>
+</tr>
+<tr>
+<td>没有点名，模式 B 的种子论文在图里没有邻居</td>
+<td>跳过，记录 <code>graph_skipped: no_neighbors</code></td>
+</tr>
+<tr>
+<td>参考文献解析失败，引用边是空的</td>
+<td>用稀疏检索直接搜被点名工作的名称或「第一作者 et al.」，作为引文上下文的近似</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>为什么不用 LLM 兜底</strong>：这个产品的核心承诺是「每一句结论都能回溯到原文」。如果库里没有这篇论文，却让 LLM 凭训练知识回答，这句话就没有可溯源的证据，等于破坏了核心承诺。LLM 在这一路只用来<strong>识别问题里说的是哪篇工作</strong>，不用来提供内容。你提到的「报错或提醒」，对应的就是上表里的 <code>missing_works</code> 提示。</p>
+<h4 id="怎么验证这一路真的启用了">怎么验证这一路真的启用了</h4>
+<ul>
+<li>单测：用 fake 实现构造「库内引用」「库外引用」「找不到」三种情况，各写一个测试。</li>
+<li>评测：16 道题里有 2 道引用类问题（C2）。评测报告单独统计：这 2 道题有没有触发引用图检索、走的是哪种模式、有没有降级、找到的证据是否命中标注。</li>
+<li>trace：每次检索都在 trace 里记录 <code>graph: {mode, seeds, skipped_reason, n}</code>，在 Langfuse 和上下文快照（B4）里都能看到。</li>
+</ul>
+<hr />
+<h2 id="b3-证据过滤与拒答"><span class="no">B3</span>证据过滤与拒答</h2>
+<h3 id="先解释">先解释</h3>
+<p>检索永远会返回一些结果，哪怕和问题毫不相关。「过滤」是把明显不相关的证据剔除，避免它们干扰生成；「拒答」是在证据都不相关时，直接回答「文献里找不到」，而不是让模型硬编一个答案。<strong>现在的拒答条件是「召回结果为空」</strong>，但实际上几乎总能召回到东西，所以系统几乎从不拒答。</p>
+<h3 id="最终设计补充">最终设计（补充）</h3>
+<ul>
+<li><strong>依据</strong>：重排分数。硅基流动返回的 <code>relevance_score</code> 在 0 到 1 之间，可以直接当作相关度。</li>
+<li><strong>两个阈值</strong>：
+<ul>
+<li><code>τ_keep</code>：低于它的证据直接丢弃；</li>
+<li><code>τ_refuse</code>：如果重排后的第一名都低于它，就拒答。</li>
+<li>标签直取和数值行查询的结果不受这两个阈值影响，因为用户明确点名，或者是结构化命中。</li>
+</ul>
+</li>
+<li><strong>阈值怎么定</strong>：16 道题里只有 2 道是不可答题，样本太少，所以补一个<strong>自动构造负例</strong>的办法：把可答题在「排除掉标注证据所在论文」的范围内再检索一次，这时的检索结果就相当于「库里没有答案」。这样 14 道可答题，中英两个版本，可以得到最多 28 个负例。分别统计正例和负例的第一名重排分数，取能让「误拒率 ≤ 10%」的最高阈值作为 <code>τ_refuse</code>。<code>τ_keep</code> 先设为 <code>τ_refuse</code> 的一半，再根据评测结果调整。</li>
+<li><strong>统一的拒答输出</strong>：拒答文案写成常量，<code>done</code> 事件里增加 <code>refused: true</code> 字段，评测时据此判断，不再靠匹配文字。</li>
+<li><strong>部分可答</strong>：提示词允许模型「回答证据支持的部分，并明确指出哪些部分文献里没有」，不要求要么全答、要么全拒。</li>
+</ul>
+<hr />
+<h2 id="b4-上下文组装"><span class="no">B4</span>上下文组装</h2>
+<h3 id="你的方案-5">你的方案</h3>
+<p>最大的问题是上下文溢出，需要可视化。</p>
+<h3 id="分析-5">分析</h3>
+<p>同意，溢出要先从机制上避免，再用可视化来确认。另外有两个问题会让上下文变长：重复的证据（L1/L2 重复、深度研究中跨轮重复），以及每条证据缺少论文标题和章节信息，导致模型不知道证据出自哪里。</p>
+<h3 id="最终设计-5">最终设计</h3>
+<ul>
+<li><strong>预算</strong>：<code>证据预算 = min(模型上下文窗口 × 50%, 上限) − 系统提示 − 问题 − 回答预留</code>。快速问答的上限是 6000 token，深度研究写作的上限是 24000 token，这两个是初始值。回答预留：快速问答 1000，深度研究 4000。token 数用 <code>litellm.token_counter</code> 按实际模型计算，不再用估算。</li>
+<li><strong>组装步骤</strong>：
+<ol>
+<li>去重：<code>block_ids</code> 有交集，或者一段文本被另一段包含时，只保留排名更靠前的。</li>
+<li>合并：同一个解析块、位置相邻的 L2 块合成一条证据。</li>
+<li>按重排顺序依次放入，直到预算用完。超出的证据整条丢弃，<strong>不在证据中间截断</strong>。唯一的例外是表格：表格超过 30 行时只保留表头和命中的行，其余行用「……（共 N 行，已省略）」代替。</li>
+<li>每条证据的格式改为 <code>[e3] 《YaRN》 §4.1 Long Sequence Language Modeling · p.6</code>，下一行开始是正文。</li>
+<li>记录被丢弃的证据和丢弃原因。</li>
+</ol>
+</li>
+<li><strong>可视化</strong>：<code>eval/reports/context/&lt;qid&gt;.html</code>：
+<ul>
+<li>预算条：分段显示系统提示、问题、各条证据、回答预留各占多少；</li>
+<li>证据表：编号、来源、token 数、状态（保留、去重丢弃、超预算丢弃、表格截断）；</li>
+<li>完整的最终 prompt，可以折叠和展开。</li>
+<li>评测时每道题都自动生成一份；在线调试时设置 <code>SL_CONTEXT_SNAPSHOT=1</code>，会把快照写到本地。</li>
+</ul>
+</li>
+</ul>
+<hr />
+<h2 id="b5-生成"><span class="no">B5</span>生成</h2>
+<h3 id="你的方案-6">你的方案</h3>
+<p>快速问答用普通模型；用户选择深度研究时用强模型。</p>
+<h3 id="分析-6">分析</h3>
+<p>同意。快速问答是单轮、证据少，普通模型足够；深度研究要做综合和对比，需要强模型。补充三点：</p>
+<ol>
+<li>深度研究里的反思、改写、判官这些子步骤，仍然用小模型。</li>
+<li>用户在请求里明确指定了模型时，以用户的选择为准。</li>
+<li>评测时要固定 <code>temperature = 0</code>。现在的 <code>LLMClient</code> 接口不支持传 temperature，需要加一个可选参数。</li>
+</ol>
+<h3 id="最终设计-6">最终设计</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>默认模型</th>
+<th>配置项</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>快速问答</td>
+<td>模型目录中 <code>balanced</code> 档的模型（如 <code>deepseek-pro</code>），没有就用 <code>cheap</code> 档</td>
+<td><code>SL_QA_MODEL</code></td>
+</tr>
+<tr>
+<td>深度研究写作</td>
+<td><code>flagship</code> 档（如 <code>opus</code>）</td>
+<td><code>SL_RESEARCH_MODEL</code></td>
+</tr>
+<tr>
+<td>查询翻译、槽位抽取、论文卡片、章节摘要、前缀</td>
+<td><code>cheap</code> 档</td>
+<td><code>SL_SMALL_MODEL</code>（已有）</td>
+</tr>
+<tr>
+<td>引用判官</td>
+<td><code>cheap</code> 档，<strong>并且要和快速问答的模型属于不同厂商</strong>，避免同一个模型给自己打分</td>
+<td><code>SL_JUDGE_MODEL</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>快速问答提示词的修改：</p>
+<ul>
+<li>回答的语言和问题一致；术语、方法名、数据集名保留英文原文。</li>
+<li>数值必须原样照抄证据里的数字、单位和条件，比如「在 8192 长度下」。</li>
+<li>每句话后面都标 <code>[eid]</code>；如果用到了表格或图，要说明是哪张表或哪张图。</li>
+<li>证据只能支持部分问题时，就回答这一部分，并说明哪些内容文献里没有。</li>
+<li>证据完全不相关时，只输出拒答常量。</li>
+</ul>
+<p>深度研究写作的改动沿用 agent 方案文档中的 U1.4（先写大纲、分段写作、每段有证据预算），这里不再重复。</p>
+<hr />
+<h2 id="b6-引用校验补充"><span class="no">B6</span>引用校验（补充）</h2>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>问题</th>
+<th>改法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>V1</td>
+<td>分句规则会把小数、缩写切断</td>
+<td>改用 A2.1 的共用分句函数；引用标记出现在句首或句中的情况也要支持</td>
+</tr>
+<tr>
+<td>V2</td>
+<td>数值比较太死板</td>
+<td>比较前先规范化：<code>3.20</code> 等于 <code>3.2</code>，<code>1,000</code> 等于 <code>1000</code>，<code>12%</code> 等于 <code>12 %</code>；LaTeX 写法 <code>10^{3}</code> 转成 <code>10^3</code>；正文中的年份和引用标记里的数字不参与比较</td>
+</tr>
+<tr>
+<td>V3</td>
+<td>中文论断配英文证据</td>
+<td>判官提示词明确说明「证据和论断可能是不同语言，按意思判断」；<code>nli_mode</code> 固定为 <code>llm</code>，因为本地 DeBERTa 不支持跨语言</td>
+</tr>
+<tr>
+<td>V4</td>
+<td>判官和生成可能是同一个模型；逐句串行判断很慢</td>
+<td>用 <code>SL_JUDGE_MODEL</code> 单独配置判官；逐句并发判断，限制最大并发数</td>
+</tr>
+<tr>
+<td>V5</td>
+<td>改写后的句子没有回写到答案</td>
+<td>按每个论断在原文中的位置，把改写结果替换回答案；改写时明确使用小模型</td>
+</tr>
+<tr>
+<td>V6</td>
+<td>没带引用的事实性句子不计入可信度，模型不写引用反而不扣分</td>
+<td>用规则加小模型判断，没带引用的句子是否属于事实性陈述；单独统计「缺引用率」，在前端标黄</td>
+</tr>
+<tr>
+<td>V7</td>
+<td>判官的判断本身没有校准过</td>
+<td>从评测结果中抽 40 个（论断, 证据）对，你来人工判定；判官和你的一致率 ≥ 85% 才算合格，不合格就改提示词</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<div id="第-c-部分评测" class="part">第 C 部分：评测</div>
+<h2 id="c1-语料"><span class="no">C1</span>语料</h2>
+<h3 id="主题与论文清单">主题与论文清单</h3>
+<p>主题是「长上下文大模型与 RAG」。项目里已有的两篇论文 YaRN 和 CAG 都在这个主题下。<strong>15 篇核心论文加 5 篇干扰论文，共 20 篇。</strong></p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>论文</th>
+<th>arXiv</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>RoFormer: Enhanced Transformer with Rotary Position Embedding</td>
+<td>2104.09864</td>
+<td>位置编码的源头</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Train Short, Test Long (ALiBi)</td>
+<td>2108.12409</td>
+<td>另一种外推方法</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Extending Context Window of LLMs via Position Interpolation</td>
+<td>2306.15595</td>
+<td>PI</td>
+</tr>
+<tr>
+<td>4</td>
+<td>YaRN: Efficient Context Window Extension of LLMs</td>
+<td>2309.00071</td>
+<td>项目里已有（<code>paper.pdf</code>）</td>
+</tr>
+<tr>
+<td>5</td>
+<td>LongRoPE</td>
+<td>2402.13753</td>
+<td>后续改进</td>
+</tr>
+<tr>
+<td>6</td>
+<td>LongLoRA</td>
+<td>2309.12307</td>
+<td>高效长上下文微调</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Effective Long-Context Scaling of Foundation Models</td>
+<td>2309.16039</td>
+<td>长上下文预训练</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Efficient Streaming Language Models with Attention Sinks</td>
+<td>2309.17453</td>
+<td>StreamingLLM</td>
+</tr>
+<tr>
+<td>9</td>
+<td>Ring Attention with Blockwise Transformers</td>
+<td>2310.01889</td>
+<td>系统层面的长上下文</td>
+</tr>
+<tr>
+<td>10</td>
+<td>Lost in the Middle</td>
+<td>2307.03172</td>
+<td>长上下文的使用效果</td>
+</tr>
+<tr>
+<td>11</td>
+<td>LongBench</td>
+<td>2308.14508</td>
+<td>评测基准</td>
+</tr>
+<tr>
+<td>12</td>
+<td>RULER</td>
+<td>2404.06654</td>
+<td>评测基准</td>
+</tr>
+<tr>
+<td>13</td>
+<td>Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks</td>
+<td>2005.11401</td>
+<td>RAG 原始论文</td>
+</tr>
+<tr>
+<td>14</td>
+<td>Retrieval meets Long Context Large Language Models</td>
+<td>2310.03025</td>
+<td>RAG 和长上下文的对比</td>
+</tr>
+<tr>
+<td>15</td>
+<td>Don't Do RAG: Cache-Augmented Generation</td>
+<td>2412.15605</td>
+<td>项目里已有（<code>paper2.pdf</code>）</td>
+</tr>
+<tr>
+<td>16</td>
+<td>Deep Residual Learning (ResNet)</td>
+<td>1512.03385</td>
+<td>干扰</td>
+</tr>
+<tr>
+<td>17</td>
+<td>An Image is Worth 16x16 Words (ViT)</td>
+<td>2010.11929</td>
+<td>干扰</td>
+</tr>
+<tr>
+<td>18</td>
+<td>Denoising Diffusion Probabilistic Models</td>
+<td>2006.11239</td>
+<td>干扰</td>
+</tr>
+<tr>
+<td>19</td>
+<td>Proximal Policy Optimization</td>
+<td>1707.06347</td>
+<td>干扰</td>
+</tr>
+<tr>
+<td>20</td>
+<td>Semi-Supervised Classification with GCNs</td>
+<td>1609.02907</td>
+<td>干扰</td>
+</tr>
+</tbody>
+</table></div>
+<p>这批论文之间的引用关系很密集（PI、YaRN、LongRoPE、LongLoRA 都引用 RoFormer；YaRN 引用 PI），正好可以测试引用图检索。arXiv 编号由我凭记忆整理，<strong>下载脚本会调用 arXiv API 取回每篇论文的标题和清单比对，对不上的会报出来</strong>，不会下错论文。</p>
+<h2 id="c2-16-道题的数据集"><span class="no">C2</span>16 道题的数据集</h2>
+<h3 id="题型8-种每种-2-道">题型：8 种，每种 2 道</h3>
+<p>和上一版相比，我做了一处调整：把「跨语言」从单独的题型里去掉，<strong>改成每道题都写中英两个版本</strong>，这样每种题型都能测中英差距，正是你在 A3 中关心的平衡问题。空出来的位置给了「引用关系」，因为图表和引用是这次的重点。</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>题型</th>
+<th>数量</th>
+<th>示例（最终由你确定）</th>
+<th>主要考察</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>事实</td>
+<td>2</td>
+<td>「Position Interpolation 把位置索引按什么比例缩放？」</td>
+<td>单段召回</td>
+</tr>
+<tr>
+<td>数值（表格）</td>
+<td>2</td>
+<td>「YaRN 在 PG19 上 128k 长度的困惑度是多少？」</td>
+<td>数值行检索、表格元素、数值校验</td>
+</tr>
+<tr>
+<td>指定位置（图、表、公式编号）</td>
+<td>2</td>
+<td>「YaRN 论文的图 1 说明了什么？」「PI 论文公式 (4) 的含义」</td>
+<td>标签直取、信号识别</td>
+</tr>
+<tr>
+<td>引用关系</td>
+<td>2</td>
+<td>「库里哪些论文引用了 RoFormer？」「YaRN 和 PI 是什么关系？」</td>
+<td>引用图检索、降级</td>
+</tr>
+<tr>
+<td>方法原理</td>
+<td>2</td>
+<td>「NTK-aware 插值为什么能保留高频信息？」</td>
+<td>多段综合、忠实度</td>
+</tr>
+<tr>
+<td>对比</td>
+<td>2</td>
+<td>「PI 和 YaRN 在微调步数上有什么区别？」</td>
+<td>跨论文召回</td>
+</tr>
+<tr>
+<td>综述与演进</td>
+<td>2</td>
+<td>「梳理 RoPE 外推方法的演进」</td>
+<td>L0/L1 召回、深度研究</td>
+</tr>
+<tr>
+<td>不可答</td>
+<td>2</td>
+<td>「LongRoPE 在 GovReport 上的 ROUGE 分数」（论文里没有报告这个数字时）；库外论文的细节</td>
+<td>拒答</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="数据格式">数据格式</h3>
+<p><code>eval/datasets/v1.jsonl</code>，每行一道题：</p>
+<pre><span class="lang">json</span><code>{
+  &quot;qid&quot;: &quot;num-01&quot;,
+  &quot;type&quot;: &quot;numeric&quot;,
+  &quot;intent&quot;: &quot;numeric&quot;,
+  &quot;signals&quot;: {&quot;labels&quot;: [], &quot;numeric&quot;: true, &quot;figure&quot;: false, &quot;citation&quot;: false},
+  &quot;question_zh&quot;: &quot;……&quot;,
+  &quot;question_en&quot;: &quot;……&quot;,
+  &quot;collection&quot;: &quot;eval-longctx&quot;,
+  &quot;answerable&quot;: true,
+  &quot;gold_answer&quot;: &quot;……&quot;,
+  &quot;key_points&quot;: [&quot;……&quot;, &quot;……&quot;],
+  &quot;gold_evidence&quot;: [
+    {&quot;paper_id&quot;: &quot;……&quot;, &quot;block_id&quot;: &quot;……&quot;, &quot;element&quot;: &quot;Table 2&quot;, &quot;quote&quot;: &quot;原文片段&quot;, &quot;grade&quot;: 2}
+  ]
+}
+</code></pre>
+<p><code>gold_evidence</code> 锚定到<strong>解析块和原文片段</strong>，不锚定到切分后的块 id，所以改切分参数后标注仍然有效。</p>
+<h3 id="构建步骤">构建步骤</h3>
+<ol>
+<li><strong>我生成候选</strong>：对每种题型，基于 20 篇论文的解析结果生成 4 道候选题，共 32 道，每道都附带出处、参考答案和标准意图。</li>
+<li><strong>你挑选和修改</strong>：每种题型挑 2 道，可以改写，也可以完全自己出题。研究人员出的题最有价值。</li>
+<li><strong>我生成标注助手页面</strong> <code>eval/reports/annotate.html</code>：每道题用当前系统的稠密和稀疏检索各取前 15 条，合并后列出候选段落（带论文名、章节、页码），你逐条勾选「直接回答（2）」「部分相关（1）」，没勾的默认无关，填写要点，最后导出为 JSONL。</li>
+<li><strong>我翻译</strong>：生成另一种语言的版本，你检查术语是否准确。</li>
+<li><strong>我自检</strong>：检查每道题至少有 1 条标注为 2 的证据（不可答题除外），并且标注证据的原文片段确实在解析结果里出现。</li>
+</ol>
+<h2 id="c3-指标精简版"><span class="no">C3</span>指标（精简版）</h2>
+<p>成本和延迟按你的意见先不考虑。</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>层</th>
+<th>指标</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>解析</td>
+<td>规则检查通过率；LLM 判断和人工判断的一致率</td>
+</tr>
+<tr>
+<td>切分</td>
+<td>C-01 到 C-06 的通过率；LLM 判断和人工判断的一致率</td>
+</tr>
+<tr>
+<td>路由</td>
+<td>意图准确率；各信号的准确率（重点是编号、数值、引用）</td>
+</tr>
+<tr>
+<td>检索</td>
+<td>Recall@5、Recall@10、Hit@5、MRR、nDCG@10、冗余率；<strong>中英差距</strong>（英文版 Recall@10 减去中文版 Recall@10）；各路的激活情况（标签直取、数值行、引用图分别在该触发的题上有没有触发）</td>
+</tr>
+<tr>
+<td>生成</td>
+<td>忠实度（独立判官判断）、要点召回率、引用精确率、数值准确率、拒答准确率</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>关于样本量</strong>：只有 16 道题（32 条查询）时，算置信区间没有意义。报告里改为<strong>逐题对比</strong>：每个配置和基线相比，有几道题变好、几道题变差，各是哪几道，一目了然。题量扩大到 100 道以上再加 bootstrap 置信区间。</p>
+<h2 id="c4-消融实验只评检索便宜"><span class="no">C4</span>消融实验（只评检索，便宜）</h2>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>编号</th>
+<th>实验</th>
+<th>对比的取值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>X1</td>
+<td>分句修复</td>
+<td>修复前 / 修复后</td>
+</tr>
+<tr>
+<td>X2</td>
+<td>L2 合并目标长度</td>
+<td>不合并 / 250 / 350 / 450</td>
+</tr>
+<tr>
+<td>X3</td>
+<td>L1 默认参与检索</td>
+<td>参与 / 不参与</td>
+</tr>
+<tr>
+<td>X4</td>
+<td>Contextual 前缀</td>
+<td>关闭 / 中文 / 英文</td>
+</tr>
+<tr>
+<td>X5</td>
+<td>稀疏检索</td>
+<td>哈希编码 / BM25+IDF / BM25+IDF+查询翻译</td>
+</tr>
+<tr>
+<td>X6</td>
+<td>稠密模型</td>
+<td>bge-m3 / Qwen3-Embedding-4B（1024 维）</td>
+</tr>
+<tr>
+<td>X7</td>
+<td>重排模型</td>
+<td>bge-reranker-v2-m3 / Qwen3-Reranker-4B / 不重排</td>
+</tr>
+<tr>
+<td>X8</td>
+<td>top_k</td>
+<td>5 / 10</td>
+</tr>
+</tbody>
+</table></div>
+<p>每个需要重新入库的配置，单独建一个 Qdrant 集合，名字为 <code>eval_&lt;配置哈希&gt;</code>，建一次后可以反复使用。解析结果来自 C1 的存档，不需要重新调用 MinerU。</p>
+<h2 id="c5-文件结构"><span class="no">C5</span>文件结构</h2>
+<pre><span class="lang">text</span><code>eval/
+├── corpus/
+│   ├── papers.yaml            # C1 的论文清单
+│   └── (raw / ir 存在 MinIO，本地有一份缓存)
+├── datasets/v1.jsonl          # 16 道题
+├── labels/                    # 人工判定导出的 JSON（解析、切分、判官校准）
+├── standards/                 # parse_v1.md、chunk_v1.md、judge_v1.md
+├── configs/                   # baseline.yaml 和各个消融配置
+├── results/                   # 每次运行的 JSON
+├── reports/                   # 所有 HTML 可视化
+├── fetch.py                   # 下载论文并校验标题
+├── corpus.py                  # 解析、存档、按配置入库
+├── quality.py                 # 调用 core/ingest/quality.py，并生成解析报告
+├── chunk_report.py
+├── router_report.py
+├── annotate.py                # 生成标注助手页面
+├── judges.py                  # 各类 LLM 判官
+├── retrieval_eval.py
+├── runner.py                  # 修复现有的引用精确率计算问题
+├── report.py
+└── cli.py                     # 子命令：fetch / parse / parse-report / chunk-report / route / route-report / annotate / index / retrieval / e2e / report
+</code></pre>
+<p>业务代码的改动：</p>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>文件</th>
+<th>改动</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>core/text/sentences.py</code></td>
+<td>新增：共用的分句函数</td>
+</tr>
+<tr>
+<td><code>core/ingest/quality.py</code></td>
+<td>新增：解析规则检查</td>
+</tr>
+<tr>
+<td><code>core/adapters/mineru_cloud.py</code></td>
+<td>题注修正、标签抽取、保留无题注的图、存档 zip</td>
+</tr>
+<tr>
+<td><code>core/ingest/schema.py</code></td>
+<td>Block 增加 label、label_no、img_path；Provenance 增加 block_ids</td>
+</tr>
+<tr>
+<td><code>core/index/chunker.py</code></td>
+<td>L1 章节卡片、L2 合并与重叠、L3 检索文本、提及和引用的关联</td>
+</tr>
+<tr>
+<td><code>core/index/cards.py</code></td>
+<td>新增：论文卡片、章节摘要</td>
+</tr>
+<tr>
+<td><code>core/index/references.py</code></td>
+<td>新增：参考文献结构化、正文引用标记识别</td>
+</tr>
+<tr>
+<td><code>core/adapters/bm25_sparse.py</code></td>
+<td>改成 BM25，支持中文分词</td>
+</tr>
+<tr>
+<td><code>core/adapters/qdrant_store.py</code></td>
+<td>稀疏向量开启 IDF；payload 新字段和索引；按层级过滤</td>
+</tr>
+<tr>
+<td><code>core/adapters/siliconflow.py</code></td>
+<td>支持 Qwen3 的 <code>dimensions</code> 参数和查询指令；重排支持 instruction</td>
+</tr>
+<tr>
+<td><code>core/adapters/postgres_tables.py</code></td>
+<td>槽位查询；新增 conditions 和 element_id</td>
+</tr>
+<tr>
+<td><code>core/adapters/neo4j_graph.py</code></td>
+<td>Work 节点；被引查询</td>
+</tr>
+<tr>
+<td><code>core/db/schema.py</code></td>
+<td>新增 papers、paper_elements、paper_references 三张表</td>
+</tr>
+<tr>
+<td><code>core/retrieval/signals.py</code></td>
+<td>新增：信号抽取</td>
+</tr>
+<tr>
+<td><code>core/retrieval/router.py</code></td>
+<td>修正规则，输出 RouteResult</td>
+</tr>
+<tr>
+<td><code>core/retrieval/hybrid.py</code></td>
+<td>各路由信号控制、查询翻译、标签直取、引用图两种模式、去重、提及扩展</td>
+</tr>
+<tr>
+<td><code>core/retrieval/context.py</code></td>
+<td>新增：上下文组装、预算、快照</td>
+</tr>
+<tr>
+<td><code>core/qa.py</code></td>
+<td>阈值过滤、拒答常量、模型分档</td>
+</tr>
+<tr>
+<td><code>core/llm/prompts.py</code></td>
+<td>快速问答提示词、前缀语言</td>
+</tr>
+<tr>
+<td><code>core/verify/citation.py</code></td>
+<td>V1 到 V7</td>
+</tr>
+<tr>
+<td><code>core/ports.py</code></td>
+<td>LLMClient 增加可选的 temperature 参数</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<div id="第-d-部分逐日执行计划" class="part">第 D 部分：逐日执行计划</div>
+<p>约定：「我」指 Claude，负责写代码、跑脚本、生成报告；「你」负责确认、人工判定和出题。<strong>每一天结束时都有明确的交付物和验收标准</strong>，不达标就不进入下一天。</p>
+<h3 id="第-0-天半天准备">第 0 天（半天）：准备</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0.1</td>
+<td>你</td>
+<td>确认 <code>.env</code> 里已经配置了 MinerU、硅基流动和 LLM 网关的 key；启动基础设施：<code>docker compose -f deploy/docker-compose.yml up -d</code></td>
+<td>五个容器都在运行</td>
+</tr>
+<tr>
+<td>0.2</td>
+<td>我</td>
+<td>项目现在不是 git 仓库。建议执行 <code>git init</code> 并提交一次当前状态作为基线，之后每完成一天的工作就提交一次，方便回退。<strong>这一步需要你同意</strong></td>
+<td>有一个基线提交</td>
+</tr>
+<tr>
+<td>0.3</td>
+<td>我</td>
+<td>跑一遍单测，记录基线结果（目前是 135 通过、2 跳过）；用真实 key 分别调用一次 <code>bge-m3</code>、<code>Qwen3-Embedding-4B</code>、<code>bge-reranker-v2-m3</code>、<code>Qwen3-Reranker-4B</code>，确认都可用，并记下批大小的上限</td>
+<td>四个模型都能正常返回</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-1-天语料">第 1 天：语料</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.1</td>
+<td>我</td>
+<td>写 <code>eval/corpus/papers.yaml</code> 和 <code>eval/fetch.py</code>：从 <code>arxiv.org/pdf/&lt;id&gt;</code> 下载，每次请求间隔 3 秒；用 arXiv API 校验标题</td>
+<td>20 个 PDF 下载完成，标题全部对上</td>
+</tr>
+<tr>
+<td>1.2</td>
+<td>你</td>
+<td>看一遍论文清单，决定要不要替换或增加。有中文论文的话也可以加 1 到 2 篇</td>
+<td>清单定稿</td>
+</tr>
+<tr>
+<td>1.3</td>
+<td>我</td>
+<td>改造 <code>mineru_cloud.py</code>：存档 zip，修正题注，抽取标签，保留无题注的图；接上真实的 MinIO；写 <code>python -m eval.cli parse --all</code>，每篇只解析一次，结果存档</td>
+<td>20 篇论文的 zip 和 IR 都在 MinIO 里</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-2-天解析质检">第 2 天：解析质检</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2.1</td>
+<td>我</td>
+<td>实现 P-01 到 P-10 的规则检查；生成 20 份解析报告 HTML；根据 20 篇的实际分布校准阈值</td>
+<td>20 份报告都能打开，页面图和解析框能对上</td>
+</tr>
+<tr>
+<td>2.2</td>
+<td>我</td>
+<td>实现逐页的 LLM 判断，对 20 篇全部跑一遍</td>
+<td>每篇都有判断结果</td>
+</tr>
+<tr>
+<td>2.3</td>
+<td>你</td>
+<td>抽 5 篇，在 HTML 里逐页做人工判定，导出 JSON（约 1 小时 15 分钟）</td>
+<td>5 个 JSON 文件</td>
+</tr>
+<tr>
+<td>2.4</td>
+<td>我</td>
+<td>计算一致率，调整提示词（最多两轮）；写 <code>parse_v1.md</code>；上传接口接入质检门禁</td>
+<td>每一项检查的一致率 ≥ 80%，或已被标记为只靠人工抽查</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-2-到-4-天和技术开发并行出题">第 2 到 4 天（和技术开发并行）：出题</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Q1</td>
+<td>我</td>
+<td>第 2 天生成 32 道候选题，每种题型 4 道</td>
+<td>候选题清单</td>
+</tr>
+<tr>
+<td>Q2</td>
+<td>你</td>
+<td>第 3 天挑选并修改，确定 16 道题（约 1 小时）</td>
+<td>16 道题定稿</td>
+</tr>
+<tr>
+<td>Q3</td>
+<td>我</td>
+<td>生成标注助手页面</td>
+<td>页面可用</td>
+</tr>
+<tr>
+<td>Q4</td>
+<td>你</td>
+<td>第 4 天标注证据和要点，导出 JSONL（约 2 小时）</td>
+<td><code>v1.jsonl</code></td>
+</tr>
+<tr>
+<td>Q5</td>
+<td>我</td>
+<td>翻译成另一种语言，自检格式和证据；你检查术语</td>
+<td>32 条查询全部通过自检</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-3-天切分-v2">第 3 天：切分 v2</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>3.1</td>
+<td>我</td>
+<td>实现共用的分句函数和单测（R1）</td>
+<td>附录 A.1 的用例全部通过</td>
+</tr>
+<tr>
+<td>3.2</td>
+<td>我</td>
+<td>实现 L1 章节卡片、L2 合并与重叠、超长检查（R2 到 R4）；L3 检索文本；提及关联</td>
+<td>单测通过</td>
+</tr>
+<tr>
+<td>3.3</td>
+<td>我</td>
+<td>生成 20 份切分报告 HTML，跑 C-01 到 C-06 的规则检查和 LLM 抽样判断</td>
+<td>报告可用</td>
+</tr>
+<tr>
+<td>3.4</td>
+<td>你</td>
+<td>抽查 3 篇论文的切分报告（约 45 分钟）</td>
+<td>人工判定 JSON</td>
+</tr>
+<tr>
+<td>3.5</td>
+<td>我</td>
+<td>计算一致率，写 <code>chunk_v1.md</code></td>
+<td>一致率 ≥ 80%</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-4-天存储关联与-embedding">第 4 天：存储、关联与 embedding</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4.1</td>
+<td>我</td>
+<td>新增 Postgres 的三张表；修改 <code>result_rows</code>；实现论文卡片抽取</td>
+<td>20 篇论文都有卡片</td>
+</tr>
+<tr>
+<td>4.2</td>
+<td>我</td>
+<td>参考文献结构化、正文引用标记识别、库内标题匹配、写入 Neo4j</td>
+<td>输出统计：引用标记识别了多少、能对应到文献条目的比例、库内互相引用的边数；抽查 20 个引用标记，对应正确率 ≥ 85%</td>
+</tr>
+<tr>
+<td>4.3</td>
+<td>我</td>
+<td>BM25 稀疏编码器、Qdrant 开启 IDF、新的 payload 字段和索引；Qwen3 嵌入的维度和指令支持</td>
+<td>单测通过</td>
+</tr>
+<tr>
+<td>4.4</td>
+<td>我</td>
+<td>用两个稠密模型分别全量入库，建两个集合</td>
+<td>两个集合的点数一致</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-5-天评测框架与第一份基线">第 5 天：评测框架与第一份基线</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5.1</td>
+<td>我</td>
+<td>实现 <code>retrieval_eval.py</code>：按解析块和原文片段匹配标注证据，计算 C3 的检索指标；修复 <code>runner.py</code> 里引用精确率的计算问题</td>
+<td>用 fake 数据单测通过</td>
+</tr>
+<tr>
+<td>5.2</td>
+<td>我</td>
+<td>跑两份检索基线：「改造前」（原始切分和检索）和「改造后、只改离线部分」</td>
+<td>两份报告，可以看到离线改造带来的提升</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-6-天路由与检索">第 6 天：路由与检索</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>6.1</td>
+<td>我</td>
+<td>实现信号抽取和修正后的意图规则，生成路由报告 HTML</td>
+<td>附录 A.3 的用例和 32 条查询的意图准确率 ≥ 90%；编号信号的准确率为 100%</td>
+</tr>
+<tr>
+<td>6.2</td>
+<td>你</td>
+<td>看一遍路由报告，确认标准意图标得没问题（约 15 分钟）</td>
+<td>确认</td>
+</tr>
+<tr>
+<td>6.3</td>
+<td>我</td>
+<td>查询翻译、标签直取、L3 专用检索、去重、提及扩展</td>
+<td>指定位置类的 2 道题，标签直取全部命中</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-7-天数值行检索与引用图检索">第 7 天：数值行检索与引用图检索</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>7.1</td>
+<td>我</td>
+<td>槽位抽取、规范化、<code>pg_trgm</code> 查询、整表附带</td>
+<td>数值类的 2 道题，标注的表格出现在前 5 条证据里</td>
+</tr>
+<tr>
+<td>7.2</td>
+<td>我</td>
+<td>引用图的两种模式、降级规则、trace 记录；三种情况的单测</td>
+<td>引用类的 2 道题都触发了引用图检索；库外的情况能返回提示</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-8-天过滤拒答上下文生成">第 8 天：过滤、拒答、上下文、生成</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>8.1</td>
+<td>我</td>
+<td>构造自动负例，统计重排分数分布，确定两个阈值；实现拒答常量和 <code>refused</code> 字段</td>
+<td>2 道不可答题被正确拒答；可答题的误拒率 ≤ 10%</td>
+</tr>
+<tr>
+<td>8.2</td>
+<td>我</td>
+<td>上下文组装、预算、快照 HTML</td>
+<td>32 条查询都没有超出预算；快照能打开</td>
+</tr>
+<tr>
+<td>8.3</td>
+<td>我</td>
+<td>模型分档、新的快速问答提示词、temperature 参数</td>
+<td>端到端能跑通</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-9-天引用校验与端到端评测">第 9 天：引用校验与端到端评测</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>9.1</td>
+<td>我</td>
+<td>引用校验的 V1 到 V6</td>
+<td>单测通过</td>
+</tr>
+<tr>
+<td>9.2</td>
+<td>我</td>
+<td>跑端到端评测，从结果中抽出 40 个（论断, 证据）对</td>
+<td>端到端报告</td>
+</tr>
+<tr>
+<td>9.3</td>
+<td>你</td>
+<td>人工判定这 40 对（约 40 分钟）</td>
+<td>判定 JSON</td>
+</tr>
+<tr>
+<td>9.4</td>
+<td>我</td>
+<td>计算判官和人工的一致率，调整提示词，写 <code>judge_v1.md</code>（V7）</td>
+<td>一致率 ≥ 85%</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="第-10-天消融实验与定稿">第 10 天：消融实验与定稿</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>谁</th>
+<th>做什么</th>
+<th>验收</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>10.1</td>
+<td>我</td>
+<td>跑 X1 到 X8 的检索消融</td>
+<td>消融报告</td>
+</tr>
+<tr>
+<td>10.2</td>
+<td>我和你</td>
+<td>根据报告确定最终配置：稠密模型、重排模型、块长度、前缀语言、top_k</td>
+<td>写入 <code>eval/configs/final.yaml</code></td>
+</tr>
+<tr>
+<td>10.3</td>
+<td>我</td>
+<td>用最终配置跑一份完整报告（检索和端到端），作为 <strong>RAG 基准线 v1</strong>；在 Makefile 里加上 <code>eval-retrieval</code>、<code>eval-e2e</code> 两个命令</td>
+<td>一条命令就能复现基准线</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<h2 id="附录-a已实测的事实">附录 A：<span class="mark-ok">已实测</span>的事实</h2>
+<h3 id="a1-分句问题项目-venvfake-环境">A.1 分句问题（项目 <code>.venv</code>，fake 环境）</h3>
+<pre><span class="lang">text</span><code>chunker._split_text  -&gt; &#x27;YaRN reaches a perplexity of 3. 2 at 128K, e. g. on PG19. ...&#x27;
+split_claims         -&gt; [(&#x27;YaRN reaches a perplexity of 3.&#x27;, []), (&#x27;2 at 128K .&#x27;, [&#x27;e0&#x27;]), ...]
+numbers_grounded(&#x27;perplexity of 3.2&#x27;, 切分后的文本) = False
+LexicalSparseEncoder.encode(&#x27;位置插值的困惑度&#x27;) -&gt; {}
+</code></pre>
+<h3 id="a2-真实-mineru-样本testsfixturesmineru_content_list_samplejsonpi-论文的节选">A.2 真实 MinerU 样本（<code>tests/fixtures/mineru_content_list_sample.json</code>，PI 论文的节选）</h3>
+<ul>
+<li>31 个元素：正文 19、参考文献 3、图 2、公式 2、表 1、代码 1、页码 2、旁注 1。</li>
+<li><strong>表格题注混入正文</strong>：<code>table_caption</code> 的第一项是一整段正文 &quot;In Table 3 we report the relationship between perplexity and the number of fine-tuning steps…&quot;，第二项才是真正的题注 &quot;Table 1: Evaluation perplexity on PG19…&quot;。现在的代码把这两项拼在一起当作题注，所以这张表的题注是以 &quot;In Table 3&quot; 开头的。</li>
+<li><strong>表格的 L3 块检索文本只有 HTML</strong>，不包含题注。</li>
+<li><strong>第二张图既没有题注，也没有描述</strong>（<code>chart_caption: []</code>，<code>content: &quot;&quot;</code>），入库时被丢弃。</li>
+<li><strong>公式的 L3 块是纯 LaTeX</strong>，没有任何上下文。</li>
+<li>正文引用是<strong>作者年份式</strong>，比如 &quot;(Su et al., 2021)&quot;、&quot;Vaswani et al. (2017)&quot;。</li>
+<li>正文块长度在 90 到 240 估算 token 之间；列表项是单独的块。</li>
+<li>PI 论文的表格中，数值取决于「评测上下文长度」这个条件（2048 到 32768），现在的四元组会丢掉这个条件。</li>
+</ul>
+<h3 id="a3-意图路由的边界用例现有-classify_rule">A.3 意图路由的边界用例（现有 <code>classify_rule</code>）</h3>
+<div class="tbl"><table>
+<thead>
+<tr>
+<th>问题</th>
+<th>现在的判定</th>
+<th>应该是</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表 3 里 YaRN 在 PG19 上的困惑度是多少</td>
+<td>paper_specific（因此不会走表格检索）</td>
+<td>paper_specific，同时带上数值信号和编号信号</td>
+</tr>
+<tr>
+<td>图 2 展示了什么</td>
+<td>factoid</td>
+<td>paper_specific</td>
+</tr>
+<tr>
+<td>Fig. 3 shows what</td>
+<td>factoid</td>
+<td>paper_specific</td>
+</tr>
+<tr>
+<td>公式 (3) 中 s 的含义</td>
+<td>factoid</td>
+<td>paper_specific</td>
+</tr>
+<tr>
+<td>Eq. 5 中的温度系数</td>
+<td>factoid</td>
+<td>paper_specific</td>
+</tr>
+<tr>
+<td>这代表 3 种不同的插值方式吗</td>
+<td><strong>paper_specific（误判）</strong></td>
+<td>factoid</td>
+</tr>
+<tr>
+<td>What are the best practices for RoPE scaling?</td>
+<td><strong>numeric（误判）</strong></td>
+<td>factoid</td>
+</tr>
+<tr>
+<td>PI 在 PG19 上 8192 长度的困惑度</td>
+<td>factoid</td>
+<td>numeric</td>
+</tr>
+<tr>
+<td>哪些论文引用了 Position Interpolation</td>
+<td>factoid</td>
+<td>factoid，同时带上引用信号</td>
+</tr>
+<tr>
+<td>第 3 节讲了什么 / 附录 A 的实验设置</td>
+<td>factoid</td>
+<td>paper_specific</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="附录-b参考资料">附录 B：参考资料</h2>
+<ul>
+<li><a href="https://docs.siliconflow.cn/docs/api/embeddings-post">硅基流动 Embeddings 接口</a>：bge-m3 最大输入 8192；Qwen3-Embedding 最大输入 32768，支持 <code>dimensions</code> 参数。</li>
+<li><a href="https://api-docs.siliconflow.cn/docs/api/rerank-post">硅基流动 Rerank 接口</a>：bge-reranker-v2-m3 和 Qwen3-Reranker（0.6B、4B、8B），后者支持 <code>instruction</code> 参数。</li>
+<li><a href="https://github.com/QwenLM/Qwen3-Embedding">Qwen3-Embedding（GitHub）</a> 与 <a href="https://arxiv.org/abs/2506.05176">技术报告</a>：支持 MRL 降维和查询指令。</li>
+<li><a href="https://qdrant.tech/documentation/search/text-search/sparse-vector-search/">Qdrant 稀疏向量与 IDF</a>：<code>SparseVectorParams(modifier=Modifier.IDF)</code>。</li>
+</ul>
+
+  <footer><span>由 rag_mvp_plan.md 生成</span><span>ScholarLens · 只读分析，未改动业务代码</span></footer>
+</div></main>
+<a class="totop" href="#top" title="回到顶部">↑</a>
+
+<script type="module">
+const blocks = document.querySelectorAll('pre.mermaid');
+if (blocks.length) {
+  try {
+    const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+    mermaid.initialize({ startOnLoad: false, theme: 'dark', securityLevel: 'loose',
+      themeVariables: { fontFamily: '"PingFang SC","Microsoft YaHei",sans-serif', fontSize: '14px',
+        primaryColor: '#1d2333', primaryBorderColor: '#8b6cff', primaryTextColor: '#e7e9ef',
+        lineColor: '#6b7385', secondaryColor: '#171c27', tertiaryColor: '#12161f',
+        clusterBkg: '#0e1118', clusterBorder: '#2a3142' },
+      flowchart: { htmlLabels: true, curve: 'basis', useMaxWidth: false },
+      state: { useMaxWidth: false }, sequence: { useMaxWidth: false } });
+    await mermaid.run({ nodes: blocks, suppressErrors: true });
+    blocks.forEach(b => {
+      const svg = b.querySelector('svg'), box = b.closest('.diagram');
+      if (!svg || !box) return;
+      const natural = svg.getBoundingClientRect().width, avail = box.clientWidth - 44;
+      if (natural <= avail) return;
+      svg.dataset.w = Math.round(natural);
+      svg.style.width = '100%'; svg.style.cursor = 'zoom-in';
+      const hint = document.createElement('div'); hint.className = 'hint';
+      hint.textContent = '图已缩放以适应页面宽度，点击图可切换原始尺寸';
+      box.appendChild(hint);
+      svg.addEventListener('click', () => {
+        const fit = svg.style.width === '100%';
+        svg.style.width = fit ? svg.dataset.w + 'px' : '100%';
+        svg.style.cursor = fit ? 'zoom-out' : 'zoom-in';
+      });
+    });
+  } catch (e) {
+    blocks.forEach(b => {
+      const n = document.createElement('div'); n.className = 'err';
+      n.textContent = '图表需要联网加载 Mermaid 才能渲染，上面显示的是图的源码。';
+      b.after(n);
+    });
+  }
+}
+</script>
+<script>
+const links = [...document.querySelectorAll('.side nav a')];
+const targets = links.map(a => document.getElementById(decodeURIComponent(a.hash.slice(1)))).filter(Boolean);
+const onScroll = () => {
+  let cur = targets[0];
+  for (const t of targets) { if (t.getBoundingClientRect().top < 120) cur = t; }
+  links.forEach(a => a.classList.toggle('active', cur && decodeURIComponent(a.hash.slice(1)) === cur.id));
+};
+document.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+</script>
+
+</body>
+</html>

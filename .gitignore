@@ -1,0 +1,69 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+# Reflex
+.web/
+*.db
+.states/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ML / data
+*.ckpt
+*.pt
+*.bin
+*.faiss
+*.index
+data/
+models/
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Node / Next.js (apps/web)
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+apps/web/node_modules/
+/scholarlens.env.txt
+apps/web/public/pdf.worker.min.mjs
+
+# Local diagnostics / test artifacts (kept on disk, not committed)
+diag_llm.py
+diag_prefix.py
+q.json
+package-lock.json.bak
+paper.pdf
+paper2.pdf
+
+# Eval corpus: PDFs and raw MinerU archives stay local (large, third-party licenses)
+eval/corpus/pdf/
+eval/corpus/raw/
+eval/reports/
