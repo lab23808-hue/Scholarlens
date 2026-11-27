@@ -22,12 +22,14 @@ services:
     ports: ["7474:7474", "7687:7687"]
     volumes: ["neo4j_data:/data"]
 
+  # S3 兼容对象存储。原用 minio/minio，但 MinIO 已停止公开分发镜像，国内镜像源也拉不到；
+  # RustFS 是 S3 兼容的替代品，服务名、端口和账号保持不变，core/adapters/minio_blob.py 无需改动。
   minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
+    image: rustfs/rustfs:latest
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: minioadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
     ports: ["9000:9000", "9001:9001"]
     volumes: ["minio_data:/data"]
 
