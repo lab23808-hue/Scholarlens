@@ -172,6 +172,69 @@ def test_caption_recognized_as_text_becomes_figure_caption():
     )
 
 
+def test_figure_in_one_column_with_text_beside_not_merged_into_top_row():
+    # LostInTheMiddle 第 8 页：顶部通栏的组图，下面左栏一张图、右栏是正文
+    def fig(i, x0, y0, x1, y1, label=None):
+        return Block(
+            id=f"p:b{i}",
+            type="figure",
+            content="",
+            bboxes=[BBox(page=8, x0=x0, y0=y0, x1=x1, y1=y1)],
+            label=label,
+            caption=f"{label}: x" if label else None,
+        )
+
+    beside = Block(
+        id="p:b4", type="text", content="x", bboxes=[BBox(page=8, x0=509, y0=424, x1=887, y1=585)]
+    )
+    blocks = [
+        fig(0, 119, 72, 378, 211),
+        fig(1, 376, 72, 631, 211),
+        fig(2, 631, 72, 880, 210),
+        fig(3, 141, 356, 465, 568, label="Figure 8"),
+        beside,
+    ]
+    out = group_subfigures(blocks)
+    assert [b.label for b in out if b.type == "figure"] == [None, None, None, "Figure 8"]
+
+
+def test_stacked_panels_in_one_column_still_merged_with_text_in_other_column():
+    blocks = [
+        _fig(0, 3, 100, 250, x0=100),
+        _fig(1, 3, 260, 400, x0=100, caption="Figure 2: x", label="Figure 2"),
+        Block(
+            id="p:b2",
+            type="text",
+            content="x",
+            bboxes=[BBox(page=3, x0=520, y0=100, x1=880, y1=400)],
+        ),
+    ]
+    assert len([b for b in group_subfigures(blocks) if b.type == "figure"]) == 1
+
+
+def test_legend_text_inside_figure_does_not_block_merge():
+    # RetrievalMeetsLC 第 16 页：图例文字以图本身的坐标还回正文流
+    legend = Block(
+        id="p:b0",
+        type="text",
+        content="length of top 20 chunks",
+        bboxes=[BBox(page=16, x0=192, y0=301, x1=496, y1=491)],
+    )
+    left = Block(
+        id="p:b1", type="figure", content="", bboxes=[BBox(page=16, x0=192, y0=301, x1=496, y1=491)]
+    )
+    right = Block(
+        id="p:b2",
+        type="figure",
+        content="",
+        caption="Figure 2: x",
+        label="Figure 2",
+        bboxes=[BBox(page=16, x0=498, y0=301, x1=805, y1=506)],
+    )
+    out = group_subfigures([legend, left, right])
+    assert [b.label for b in out if b.type == "figure"] == ["Figure 2"]
+
+
 def test_normal_text_after_figure_not_taken_as_caption():
     blocks = [
         _fig(0, 9, 95, 272),
@@ -183,3 +246,28 @@ def test_normal_text_after_figure_not_taken_as_caption():
         ),
     ]
     assert [b.type for b in group_subfigures(blocks)] == ["figure", "text"]
+
+
+def test_legend_between_panels_does_not_block_merge():
+    # DDPM 第 7 页：图例文字被还回正文流，夹在第二、三张子图之间
+    def fig(i, x0, label=None):
+        return Block(
+            id=f"p:b{i}",
+            type="figure",
+            content="",
+            bboxes=[BBox(page=7, x0=x0, y0=238, x1=x0 + 210, y1=339)],
+            label=label,
+            caption=f"{label}: x" if label else None,
+        )
+
+    legend = Block(
+        id="p:b2",
+        type="text",
+        content="Rate (bits/dim)",
+        bboxes=[BBox(page=7, x0=611, y0=239, x1=818, y1=340)],
+    )
+    out = group_subfigures([fig(0, 174), fig(1, 393), legend, fig(3, 611, label="Figure 5")])
+    assert [(b.type, b.label, len(b.bboxes)) for b in out] == [
+        ("figure", "Figure 5", 3),
+        ("text", None, 1),
+    ]

@@ -8,7 +8,7 @@
     --force       已经解析过的文件也重新调用 MinerU（默认复用上次的解析存档，不重复花额度）
     --no-store    不把结果存进 RustFS，只存本地
     --no-open     生成报告后不自动打开浏览器
-    --judge       同时运行 LLM 逐页判断（调用 DeepSeek，一篇约 10 秒）
+    --no-judge    不运行 LLM 图表检查（默认运行，deepseek-chat，只判有图表的页）
 
 产物：
     data/parsed/<paper_id>/mineru.zip   MinerU 原始返回（已加入 .gitignore）
@@ -26,6 +26,7 @@ import argparse
 import asyncio
 import hashlib
 import io
+import json
 import sys
 import time
 import webbrowser
@@ -153,14 +154,16 @@ async def run(
         from core.adapters.multi_llm import MultiGatewayLLM
         from eval.parse_report.judge import judge_paper, summarize
 
-        print("      LLM 逐页判断中…", flush=True)
+        print("      LLM 检查图表中（deepseek-chat，只判有图表的页）…", flush=True)
         pages = await judge_paper(
             src, MultiGatewayLLM(), model="deepseek", cache_dir=out / "judge", force=force
         )
         s = summarize(pages)
-        print(
-            f"      LLM：{len(s['pages_failed'])}/{s['pages_judged']} 页有问题 {s['pages_failed']}"
-        )
+        bad = {k: v for k, v in s["by_dimension"].items() if v}
+        print(f"      LLM：{len(s['pages_failed'])}/{s['pages_judged']} 页有问题 {bad or ''}")
+        if use_store and (store := await open_store()) is not None:
+            body = {"summary": s, "pages": pages}
+            await store.put(f"judge/{pid}.json", json.dumps(body, ensure_ascii=False).encode())
     report = build_report(src, out, pages)
     report_path = out / "report.html"
     (out / f"{pid}.html").replace(report_path)
@@ -184,7 +187,7 @@ def main() -> int:
     ap.add_argument("--force", action="store_true", help="重新调用 MinerU，不复用解析存档")
     ap.add_argument("--no-store", action="store_true", help="不保存到 RustFS")
     ap.add_argument("--no-open", action="store_true", help="不自动打开报告")
-    ap.add_argument("--judge", action="store_true", help="同时运行 LLM 逐页判断")
+    ap.add_argument("--no-judge", action="store_true", help="不运行 LLM 图表检查")
     args = ap.parse_args()
 
     pdf_path = args.pdf or pick_file()
@@ -201,7 +204,7 @@ def main() -> int:
             force=args.force,
             use_store=not args.no_store,
             open_browser=not args.no_open,
-            judge=args.judge,
+            judge=not args.no_judge,
         )
     )
 

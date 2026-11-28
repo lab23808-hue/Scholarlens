@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from core.adapters.mineru_cloud import content_list_to_paper_ir
+from core.adapters.mineru_cloud import content_list_to_paper_ir, read_content_list
 from core.ingest.schema import PaperIR
 
 EVAL_DIR = Path(__file__).resolve().parent.parent
@@ -38,9 +38,8 @@ class PaperSource:
 
 
 def _content_list(z: zipfile.ZipFile) -> list[dict[str, Any]]:
-    name = next(n for n in z.namelist() if n.endswith("_content_list.json"))
-    data: list[dict[str, Any]] = json.loads(z.read(name))
-    return data
+    # 和解析时用同一份修正后的元素列表，报告才能按坐标把元素对应到 IR 块
+    return read_content_list(z)
 
 
 def from_corpus(only: str | None = None) -> Iterator[PaperSource]:

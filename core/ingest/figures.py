@@ -7,6 +7,7 @@ MinerU 会把一张由多个子图组成的 Figure 拆成几个独立的图元�
 合并条件（全部满足才合并，避免把无关的图并到一起）：
 - 同一页、在阅读顺序上相邻（中间没有正文等其他块）；
 - 垂直方向有重叠，或上下间距不超过 MAX_VERTICAL_GAP（坐标按 0–1000 归一化）；
+- 候选图旁边同一高度没有正文（双栏里一栏是图、另一栏是正文时，它是独立的图）；
 - 一组里恰好有一个带正式编号（Figure N）的图，其余的没有编号。
 
 另外处理一种情况：MinerU 有时把题注识别成一段普通正文，紧跟在图后面
@@ -80,8 +81,47 @@ def _caption_from_text(run: list[Block], nxt: Block) -> Block | None:
     )
 
 
+def _x_span(run: list[Block]) -> tuple[float, float]:
+    boxes = [bb for b in run for bb in b.bboxes]
+    return min(bb.x0 for bb in boxes), max(bb.x1 for bb in boxes)
+
+
+def _text_beside(run: list[Block], cand: Block, texts: list[Block]) -> bool:
+    """候选图旁边同一高度有正文，且这段正文落在这组图的横向范围内：
+    说明候选图在双栏的一栏里、另一栏是正文，它不是上面那组图的子图。"""
+    cb = _box(cand)
+    if cb is None:
+        return False
+    x0, x1 = _x_span(run)
+    for t in texts:
+        tb = _box(t)
+        if tb is None or tb.page != cb.page:
+            continue
+        v_overlap = min(tb.y1, cb.y1) - max(tb.y0, cb.y0)
+        beside = tb.x1 <= cb.x0 or tb.x0 >= cb.x1
+        if v_overlap > 10 and beside and min(tb.x1, x1) > max(tb.x0, x0):
+            return True
+    return False
+
+
+def _inside_figure(t: Block, figures: list[Block]) -> bool:
+    tb = _box(t)
+    return tb is not None and any(
+        fb.page == tb.page
+        and fb.x0 - 2 <= tb.x0
+        and tb.x1 <= fb.x1 + 2
+        and fb.y0 - 2 <= tb.y0
+        and tb.y1 <= fb.y1 + 2
+        for f in figures
+        for fb in f.bboxes
+    )
+
+
 def group_subfigures(blocks: list[Block]) -> list[Block]:
     """把相邻的子图并入带编号的那张图。返回新的块列表，合并后的图放在这组第一个子图的位置。"""
+    figures = [b for b in blocks if b.type == "figure"]
+    # 图里的图例、坐标轴文字被 MinerU 当成题注、再还回正文流时，坐标就是图本身，不算旁边的正文
+    texts = [b for b in blocks if b.type == "text" and not _inside_figure(b, figures)]
     out: list[Block] = []
     i = 0
     while i < len(blocks):
@@ -91,16 +131,34 @@ def group_subfigures(blocks: list[Block]) -> list[Block]:
             i += 1
             continue
         run = [b]
+        inner: list[Block] = []  # 夹在子图之间、坐标落在下一张子图内部的图例文字
         j = i + 1
-        while j < len(blocks) and blocks[j].type == "figure" and _near(run[-1], blocks[j]):
-            run.append(blocks[j])
-            j += 1
+        while j < len(blocks):
+            k = j
+            legend: list[Block] = []
+            while (
+                k + 1 < len(blocks)
+                and blocks[k].type == "text"
+                and blocks[k + 1].type == "figure"
+                and _inside_figure(blocks[k], [blocks[k + 1]])
+            ):
+                legend.append(blocks[k])
+                k += 1
+            nxt = blocks[k]
+            if not (
+                nxt.type == "figure" and _near(run[-1], nxt) and not _text_beside(run, nxt, texts)
+            ):
+                break
+            run.append(nxt)
+            inner.extend(legend)
+            j = k + 1
         if j < len(blocks):
             cap = _caption_from_text(run, blocks[j])
             if cap is not None:
                 run.append(cap)
                 j += 1
         out.extend(_split_run(run))
+        out.extend(inner)
         i = j
     return out
 

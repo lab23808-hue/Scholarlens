@@ -96,6 +96,16 @@ def test_split_caption_variants():
     assert cap == "" and left == ["x" * 400]
 
 
+def test_body_text_citing_tables_is_not_caption():
+    from core.adapters.mineru_cloud import split_caption
+
+    body1 = "Table 2, Table 3, and Table 4 present the average and maximum number of tokens"
+    body2 = "Table 7 lists the instantiation of (I, C, A) for each dataset"
+    for body, real in ((body1, "Table 2: Token count"), (body2, "Table 7: Instantiation")):
+        cap, label, _, left, _ = split_caption([body, real], "table")
+        assert cap == real and left == [body] and label == real.split(":")[0]
+
+
 def test_ir_from_zip_matches_mapping():
     from core.adapters.mineru_cloud import ir_from_zip
 

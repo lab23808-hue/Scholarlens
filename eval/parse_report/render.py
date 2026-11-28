@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from core.ingest.judge import DIMENSIONS as JUDGE_DIMS
+from core.ingest.judge import summarize as summarize_judge
 from core.ingest.quality import QualityReport, check_paper, pdf_page_texts
 from eval.parse_report import templates as T
 from eval.parse_report.entries import build_entries
@@ -129,15 +131,15 @@ def _entry_html(n: int, ent: dict[str, Any], src: PaperSource, img_dir: Path) ->
 
 def _llm_page_html(j: dict[str, Any] | None) -> tuple[str, str]:
     """页头的 LLM 判断标记，以及不通过项的说明。"""
-    if not j:
+    if not j or j["overall"] == "na":
         return "", ""
     if j["overall"] == "pass":
-        return '<span class="llm ok">LLM：通过</span>', ""
+        return '<span class="llm ok">LLM 图表：通过</span>', ""
     if j["overall"] != "fail":
         return f'<span class="llm na">LLM：{e(j.get("note") or j["overall"])[:40]}</span>', ""
-    names = {k: n for k, n, _ in T.CHECKLIST}
+    names = {k: n for k, (n, _) in JUDGE_DIMS.items()}
     fails = [(k, v) for k, v in j["checks"].items() if v.get("label") == "fail"]
-    badge = f'<span class="llm bad">LLM：{len(fails)} 项有问题</span>'
+    badge = f'<span class="llm bad">LLM 图表：{len(fails)} 项有问题</span>'
     detail = "".join(
         f"<li><b>{e(names.get(k, k))}</b>：{e(v.get('reason'))}</li>" for k, v in fails
     )
@@ -242,19 +244,17 @@ def _checks_html(r: QualityReport) -> str:
 
 def _llm_summary_html(judge: list[dict[str, Any]] | None) -> str:
     if not judge:
-        return '<p class="t">LLM 逐页判断：未运行（生成报告时加 --judge）</p>'
-    from eval.parse_report.judge import summarize
-
-    s = summarize(judge)
-    names = {k: n for k, n, _ in T.CHECKLIST}
-    dims = "，".join(f"{names.get(k, k)} {v} 页" for k, v in s["by_dimension"].items() if v)
+        return '<p class="t">LLM 图表判断：未运行（生成报告时加 --judge）</p>'
+    s = summarize_judge(judge)
+    names = {k: n for k, (n, _) in JUDGE_DIMS.items()}
+    dims = "，".join(f"{names[k]} {len(v)} 页" for k, v in s["by_dimension"].items() if v)
     bad = s["pages_failed"]
-    text = f"判断了 {s['pages_judged']} 页，{len(bad)} 页有问题" + (
+    text = f"判断了 {s['pages_judged']} 页有图表的页，{len(bad)} 页有问题" + (
         f"（{dims}）：第 {bad} 页" if bad else ""
     )
     if s["pages_error"]:
         text += f"；调用失败 {len(s['pages_error'])} 页"
-    return f'<p class="llmsum">LLM 逐页判断：{e(text)}</p>'
+    return f'<p class="llmsum">LLM 图表判断：{e(text)}</p>'
 
 
 def _meta_html(src: PaperSource) -> str:

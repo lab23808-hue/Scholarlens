@@ -26,6 +26,7 @@ import zipfile
 from typing import Any
 
 from core.config import settings
+from core.ingest.captions import fix_by_order, fix_captions
 from core.ingest.clean import (
     clean_table_html,
     clean_text,
@@ -109,6 +110,10 @@ def split_caption(
     label_no: int | None = None
     for p in parts:
         m = pattern.match(p)
+        # "Table 2, Table 3, and ..." / "Table 7 lists ..." 是正文在引用表，不是题注
+        rest = p[m.end() :].lstrip() if m else ""
+        if m and (rest.startswith((",", "-")) or rest[:1].islower()):
+            m = None
         if m:
             captions.append(p)
             if label is None:
@@ -182,7 +187,7 @@ def content_list_to_paper_ir(
         notes = [clean_text(n) for n in item.get(key) or [] if n and is_useful_footnote(n)]
         return " ".join([caption, *(f"注：{n}" for n in notes)]).strip()
 
-    for item in content_list:
+    for item in fix_by_order(content_list):
         kind = item.get("type", "")
 
         if kind == "aside_text":
@@ -289,14 +294,19 @@ def content_list_to_paper_ir(
     )
 
 
+def read_content_list(z: zipfile.ZipFile) -> list[dict[str, Any]]:
+    """取出 *_content_list.json，并用 layout.json 的坐标把挂错位置的题注还回去。"""
+    names = [n for n in z.namelist() if n.endswith("_content_list.json")]
+    if not names:
+        raise MinerUError("结果压缩包中没有 content_list.json")
+    data: list[dict[str, Any]] = json.loads(z.read(names[0]))
+    layout = json.loads(z.read("layout.json")) if "layout.json" in z.namelist() else None
+    return fix_captions(data, layout)
+
+
 def extract_content_list(zip_bytes: bytes) -> list[dict[str, Any]]:
-    """从结果压缩包里取出 *_content_list.json。"""
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
-        names = [n for n in z.namelist() if n.endswith("_content_list.json")]
-        if not names:
-            raise MinerUError("结果压缩包中没有 content_list.json")
-        data: list[dict[str, Any]] = json.loads(z.read(names[0]))
-        return data
+        return read_content_list(z)
 
 
 # --------------------------------------------------------------------------- #
