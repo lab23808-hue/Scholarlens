@@ -20,6 +20,59 @@ class EvalExample:
     answerable: bool = True
 
 
+@dataclass
+class RetrievalExample:
+    """检索评测用的一道题（来自出题脚本的 candidates.jsonl）。
+
+    gold 是标准证据解析块 → grade；`:refN` 参考文献条目不进切块，单独放 unreachable，
+    由第 7 天的引用图路径负责。
+    """
+
+    qid: str
+    qtype: str
+    question_zh: str
+    question_en: str
+    answerable: bool
+    gold: dict[str, int] = field(default_factory=dict)
+    unreachable: list[str] = field(default_factory=list)
+    quotes: dict[str, str] = field(default_factory=dict)
+
+
+def load_candidates(path: str | Path) -> list[RetrievalExample]:
+    """读取 eval/reports/questions/candidates.jsonl；同一证据块重复标注时取最高 grade。"""
+    out: list[RetrievalExample] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        d = json.loads(line)
+        gold: dict[str, int] = {}
+        unreachable: list[str] = []
+        quotes: dict[str, str] = {}
+        for ev in d.get("gold_evidence") or []:
+            bid = ev.get("block_id")
+            if not bid:
+                continue
+            quotes.setdefault(bid, ev.get("quote") or "")
+            if ":ref" in bid:
+                if bid not in unreachable:
+                    unreachable.append(bid)
+                continue
+            gold[bid] = max(gold.get(bid, 0), int(ev.get("grade", 1)))
+        out.append(
+            RetrievalExample(
+                qid=str(d["qid"]),
+                qtype=d["type"],
+                question_zh=d.get("question_zh", ""),
+                question_en=d.get("question_en", ""),
+                answerable=bool(d.get("answerable", True)),
+                gold=gold,
+                unreachable=unreachable,
+                quotes=quotes,
+            )
+        )
+    return out
+
+
 def load_jsonl(path: str | Path) -> list[EvalExample]:
     """每行一个 JSON：{qid, question, gold_answer?, gold_evidence_ids?, answerable?}。"""
     out: list[EvalExample] = []

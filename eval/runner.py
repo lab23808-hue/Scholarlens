@@ -46,9 +46,18 @@ async def run_suite(
         did_refuse = not result.evidence
 
         f1 = metrics.answer_token_f1(text, ex.gold_answer) if ex.gold_answer else 0.0
-        pred_pairs = {(c.text, c.best_eid) for c in result.answer.claims if c.best_eid}
-        gold_pairs = {(c.text, gid) for c in result.answer.claims for gid in ex.gold_evidence_ids}
-        cp = metrics.citation_precision(pred_pairs, gold_pairs) if pred_pairs else 1.0
+        # 引用精确率按解析块判：论断所引证据覆盖的解析块与标准证据有交集即算对。
+        # 没有标准证据的题不计（记 1.0），避免把「无标注」当成「引错」。
+        blocks = {
+            eid: set(e.provenance.block_ids or [e.provenance.block_id])
+            for eid, e in result.evidence.items()
+        }
+        cited = [blocks.get(c.best_eid, set()) for c in result.answer.claims if c.best_eid]
+        cp = (
+            metrics.citation_block_precision(cited, ex.gold_evidence_ids)
+            if ex.gold_evidence_ids
+            else 1.0
+        )
         ref_ok = metrics.refusal_correct(did_refuse, ex.answerable)
 
         f1s.append(f1)
