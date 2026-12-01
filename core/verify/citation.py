@@ -17,18 +17,17 @@ from typing import Any
 from core.domain import Claim, Evidence, VerifiedAnswer
 from core.obs import langfuse as obs
 from core.ports import LLMClient, NLIModel
+from core.text.sentences import split_sentences
 
 # 句尾引用：支持 [e1] 或 [e1][e2] 或 [e1, e2]
 _CITE = re.compile(r"\[([a-zA-Z0-9_\-, ]+)\]")
-# 句子切分：中英文句末标点
-_SENT_SPLIT = re.compile(r"(?<=[。！？.!?])\s*")
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
 
 
 def split_claims(answer: str) -> list[Claim]:
     """把答案切成 (论断, [eid...]) 列表。无引用的句子 eids 为空。"""
     claims: list[Claim] = []
-    for raw in _SENT_SPLIT.split(answer.strip()):
+    for raw in split_sentences(answer.strip()):
         sent = raw.strip()
         if not sent:
             continue

@@ -20,15 +20,11 @@ from collections import defaultdict
 from core.domain import Chunk, Granularity
 from core.ingest.schema import Block, PaperIR, Provenance
 from core.ports import LLMClient
+from core.text.tokens import estimate_tokens
+
+__all__ = ["MultiGranularityChunker", "estimate_tokens"]
 
 logger = logging.getLogger(__name__)
-
-
-def estimate_tokens(text: str) -> int:
-    """粗略 token 估计：中文按字符、英文按 ~4 字符/token。够切分决策用。"""
-    ascii_chars = sum(1 for c in text if c.isascii())
-    cjk_chars = len(text) - ascii_chars
-    return cjk_chars + ascii_chars // 4
 
 
 def _provenance(paper_id: str, block: Block) -> Provenance:

@@ -68,6 +68,7 @@ eval/corpus/pdf/
 eval/corpus/raw/
 eval/reports/
 eval/corpus/ir/
+eval/corpus/chunks/
 # Eval data stays local: paper list, manifest, human review labels
 eval/corpus/papers.yaml
 eval/corpus/manifest.json

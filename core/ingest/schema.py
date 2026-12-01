@@ -73,15 +73,21 @@ class Provenance(BaseModel):
     """溯源信息：一条内容来自哪篇论文的哪个块的哪些坐标框。"""
 
     paper_id: str
-    block_id: str
+    block_id: str  # 第一个来源块；合并块的全部来源在 block_ids
     bboxes: list[BBox] = Field(default_factory=list)
+    block_ids: list[str] = Field(default_factory=list)
 
 
 class ResultRow(BaseModel):
-    """实验结果表格抽取出的四元组 (method, dataset, metric, value)。"""
+    """实验结果表格抽取出的数值行 (method, dataset, metric, value) + 取值条件。
+
+    conditions 记下数值依赖的设置，如 {"eval_length": "8192"}；没有它，同一方法在不同
+    评测长度下的多个数值会被混成一条。source.block_id 即表格元素的 block_id。
+    """
 
     method: str
     dataset: str
     metric: str
     value: float
+    conditions: dict[str, str] = Field(default_factory=dict)
     source: Provenance | None = None
