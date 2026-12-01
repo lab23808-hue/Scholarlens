@@ -80,3 +80,6 @@ docs/rag_pipeline_and_evaluation.md
 docs/rag_pipeline_and_evaluation.html
 docs/rag_mvp_plan.md
 docs/rag_mvp_plan.html
+
+# 项目文档（每日计划、交接说明、方案等）只在本地更新，不进 git（用户 2026-12-01）
+eval/docs/
