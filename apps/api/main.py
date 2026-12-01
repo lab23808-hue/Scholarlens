@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 
 from fastapi import FastAPI, Request, Response
@@ -24,6 +25,17 @@ async def _startup() -> None:
         from core.db.engine import create_all, get_engine
 
         await create_all(get_engine())  # 幂等建表
+    if os.getenv("SL_USE_REAL_ADAPTERS") == "1":
+        # 入库要用的表、约束（幂等）：论文登记、父块、元素、参考文献、数值行、引用图
+        from core.adapters.neo4j_graph import Neo4jGraphStore
+        from core.adapters.postgres_docs import init_doc_tables
+        from core.adapters.postgres_tables import PostgresTableStore
+
+        await init_doc_tables()
+        await PostgresTableStore().init()
+        graph = Neo4jGraphStore()
+        await graph.init()
+        await graph.close()
 
 
 app.add_middleware(

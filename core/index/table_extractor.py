@@ -1,6 +1,7 @@
-"""实验结果表格 → (method, dataset, metric, value) 四元组（PRD 第 08 章）。
+"""实验结果表格 → 数值行 (method, dataset, metric, value, conditions)（PRD 第 08 章）。
 
-用 LLM 做结构化抽取，再做方法名归一化与数值校验（数值必须在原表中出现）。
+用 LLM 做结构化抽取（输入 Markdown 表，比 HTML 省 token 也更好读），再做方法名归一化
+与数值校验（数值必须在原表中出现）。conditions 记下数值依赖的设置（评测长度等）。
 """
 
 from __future__ import annotations
@@ -9,10 +10,18 @@ import re
 
 from pydantic import BaseModel, Field
 
+from core.index.elements import table_markdown
 from core.ingest.schema import Block, PaperIR, Provenance, ResultRow
 from core.ports import LLMClient
 
+MAX_ROWS = 60
+
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+class _Cond(BaseModel):
+    key: str
+    value: str
 
 
 class _RawRow(BaseModel):
@@ -20,6 +29,7 @@ class _RawRow(BaseModel):
     dataset: str
     metric: str
     value: float
+    conditions: list[_Cond] = Field(default_factory=list)
 
 
 class _RawRows(BaseModel):
@@ -50,7 +60,7 @@ class TableExtractor:
             TABLE_EXTRACT_PROMPT.format(
                 caption=table.caption or "",
                 section=" / ".join(table.section_path),
-                html=table.content,
+                table=table_markdown(table.content, max_rows=MAX_ROWS),
             ),
             _RawRows,
             model=self._model,
@@ -65,6 +75,7 @@ class TableExtractor:
                     dataset=r.dataset,
                     metric=r.metric,
                     value=r.value,
+                    conditions={c.key: c.value for c in r.conditions if c.key and c.value},
                     source=Provenance(
                         paper_id=paper.paper_id, block_id=table.id, bboxes=table.bboxes
                     ),

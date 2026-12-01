@@ -49,14 +49,20 @@ QA_PROMPT = """问题：{question}
 
 # ---- 表格抽取（PRD 第 08 章）----
 
-TABLE_EXTRACT_PROMPT = """从下面的实验结果表格中抽取所有 (方法, 数据集, 指标, 数值) 四元组。
-方法名归一化（去掉括号里的超参，例如 "YaRN (s=16)" → "YaRN"）。
-只抽取表格中真实出现的数值。
+TABLE_EXTRACT_PROMPT = """从下面的实验结果表格里抽取数值行，每个数值单元格一行：
+- method：方法或模型名，去掉括号里的超参（"YaRN (s=16)" → "YaRN"）；
+- dataset：数据集或评测基准；表里没写时用题注里的数据集；
+- metric：指标（perplexity、accuracy、ROUGE-L 等）；
+- value：数值本身（去掉 %、±、括号里的标准差）；
+- conditions：这个数值依赖的其他设置，如评测长度、模型规模、训练步数、是否微调、
+  缩放倍数、shot 数，写成 [{{"key": "eval_length", "value": "8192"}}]；没有就留空。
+只抽取表格里真实出现的数值。表格如果不是实验结果（超参数表、提示词模板、数据统计表），
+返回空列表。
 
 表格标题：{caption}
 所在章节：{section}
-表格内容（HTML）：
-{html}"""
+表格（Markdown）：
+{table}"""
 
 
 def format_evidence(evidence: dict[str, Any]) -> str:

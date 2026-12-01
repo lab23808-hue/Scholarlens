@@ -1,12 +1,12 @@
 """已入库论文的登记表：支撑知识库列表与按 collection 分组。
 
-雏形内存版；生产可换 Postgres（papers 表）。与解析/索引解耦——ingest 入库后登记。
+内存版用于测试和零依赖体验；生产用 Postgres papers 表（core/adapters/postgres_docs.py）。
 """
 
 from __future__ import annotations
 
 import builtins
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 
@@ -17,6 +17,11 @@ class PaperMeta:
     collection: str
     n_chunks: int
     year: int | None = None
+    # 论文卡片（入库时由小模型抽取）：路由识别论文、表格检索规范化方法名和数据集名用
+    aliases: list[str] = field(default_factory=list)  # 简称和别名，如 YaRN、PI
+    methods: list[str] = field(default_factory=list)  # 本文提出的方法
+    datasets: list[str] = field(default_factory=list)
+    metrics: list[str] = field(default_factory=list)
 
 
 @runtime_checkable
@@ -24,6 +29,8 @@ class PaperRegistry(Protocol):
     async def add(self, meta: PaperMeta) -> None: ...
     async def list(self, collection: str | None = None) -> builtins.list[PaperMeta]: ...
     async def collections(self) -> builtins.list[tuple[str, int]]: ...
+
+    async def get(self, paper_id: str) -> PaperMeta | None: ...
 
 
 class InMemoryPaperRegistry:
@@ -44,3 +51,6 @@ class InMemoryPaperRegistry:
         for p in self._papers.values():
             counts[p.collection] = counts.get(p.collection, 0) + 1
         return sorted(counts.items())
+
+    async def get(self, paper_id: str) -> PaperMeta | None:
+        return self._papers.get(paper_id)

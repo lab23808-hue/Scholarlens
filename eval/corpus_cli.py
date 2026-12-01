@@ -3,6 +3,11 @@
     python -m eval.corpus_cli parse            # 用 MinerU 解析 manifest 里还没解析过的论文
     python -m eval.corpus_cli parse --force    # 全部重新解析（会消耗 MinerU 额度）
     python -m eval.corpus_cli rebuild          # 映射逻辑改了之后，从存档 zip 重建 IR，不调用 MinerU
+    python -m eval.corpus_cli chunk            # 20 篇切分 v1/v2，存 chunks/，出对比页和验收
+    python -m eval.corpus_cli index --chunker v2              # 20 篇入库（读本地切分结果）
+    python -m eval.corpus_cli index --chunker v2 --no-vectors # 只写 Postgres、Neo4j，不调嵌入
+    python -m eval.corpus_cli index --chunker v1 --vectors-only
+        # 只写向量库和切分相关的父块、元素；复用已存的参考文献，不调用 LLM
 
 存档布局（本地，已加入 .gitignore）：
     eval/corpus/raw/<paper_id>.zip   MinerU 原始返回（content_list + images/）
@@ -21,6 +26,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from core.adapters.mineru_cloud import MinerUCloudParser, ir_from_zip
 from core.ingest.schema import PaperIR
@@ -30,6 +36,8 @@ RAW = ROOT / "raw"
 IR = ROOT / "ir"
 MANIFEST = ROOT / "manifest.json"
 PROJECT = Path(__file__).parent.parent
+CHUNKS = ROOT / "chunks"
+COLLECTION = "eval-longctx"  # 评测语料的文献库名（papers.yaml 的 collection）
 
 
 def load_manifest() -> list[dict]:
@@ -122,6 +130,145 @@ def cmd_rebuild() -> int:
     return 0
 
 
+def cmd_chunk() -> int:
+    from eval.chunk_preview import acceptance, load_paper, preview, run
+
+    bad = 0
+    for e in load_manifest():
+        pid = e.get("paper_id")
+        if not pid or not (IR / f"{pid}.json").exists():
+            continue
+        preview(pid)
+        a = acceptance(load_paper(pid), run("v2", load_paper(pid)))
+        problems = {
+            k: v
+            for k, v in a.items()
+            if k
+            in (
+                "broken_decimal",
+                "missing_blocks",
+                "altered_blocks",
+                "orphan_placeholders",
+                "labeled_without_record",
+            )
+            and v
+        }
+        bad += bool(problems)
+        print(
+            f"{e['short']:<17} L2 {a['l2']:>3}（<150: {a['l2_lt150']:>2}，"
+            f">450: {a['l2_gt450']:>2}） L3 {a['l3']:>3} 父块 {a['parents']:>3} {problems or 'OK'}"
+        )
+    print(f"对比页：eval/reports/chunks/<paper_id>.html；验收未通过 {bad} 篇")
+    return 1 if bad else 0
+
+
+def collection_name(chunker: str, model: str) -> str:
+    """评测集合名：eval_<切分器>_<嵌入模型>，如 eval_v2_bgem3。"""
+    tag = model.split("/")[-1].lower().replace("-", "").replace(".", "")
+    return f"eval_{chunker}_{tag}"
+
+
+async def cmd_index(
+    chunker: str, no_vectors: bool, only: str | None, vectors_only: bool = False
+) -> int:
+    from core.adapters.fakes import FakeEmbedder, FakeVectorStore
+    from core.adapters.multi_llm import MultiGatewayLLM
+    from core.adapters.neo4j_graph import Neo4jGraphStore
+    from core.adapters.postgres_docs import (
+        PostgresElementStore,
+        PostgresPaperRegistry,
+        PostgresParentStore,
+        PostgresReferenceStore,
+        init_doc_tables,
+    )
+    from core.adapters.postgres_tables import PostgresTableStore
+    from core.adapters.qdrant_store import QdrantVectorStore
+    from core.adapters.siliconflow import SiliconFlowEmbedder
+    from core.config import settings
+    from core.domain import ChunkSet
+    from core.index.indexer import Indexer
+    from core.index.table_extractor import TableExtractor
+
+    entries = [e for e in load_manifest() if e.get("paper_id")]
+    if only:
+        entries = [e for e in entries if e["short"].lower() == only.lower()]
+    library = {
+        e["paper_id"]: load_ir(e["paper_id"]).title for e in load_manifest() if e.get("paper_id")
+    }
+    collection = collection_name(chunker, settings.embedding_model)
+
+    await init_doc_tables()
+    table_store = PostgresTableStore()
+    await table_store.init()
+    graph = Neo4jGraphStore()
+    await graph.init()
+    llm = MultiGatewayLLM()
+    vs: Any = FakeVectorStore() if no_vectors else QdrantVectorStore(collection=collection)
+    embedder: Any = FakeEmbedder() if no_vectors else SiliconFlowEmbedder()
+    if vectors_only:
+        indexer = Indexer(
+            embedder=embedder,
+            vector_store=vs,
+            parent_store=PostgresParentStore(),
+            element_store=PostgresElementStore(),
+            reference_store=PostgresReferenceStore(),
+        )
+    else:
+        indexer = Indexer(
+            embedder=embedder,
+            vector_store=vs,
+            table_extractor=TableExtractor(llm, model="deepseek"),
+            table_store=table_store,
+            graph_store=graph,
+            parent_store=PostgresParentStore(),
+            element_store=PostgresElementStore(),
+            reference_store=PostgresReferenceStore(),
+            registry=PostgresPaperRegistry(),
+            llm=llm,
+            small_model="deepseek",
+        )
+    total: Counter[str] = Counter()
+    failed = 0
+    for e in entries:
+        pid = e["paper_id"]
+        path = CHUNKS / chunker / f"{pid}.json"
+        if not path.exists():
+            print(f"[跳过] {e['short']}：没有 {path}，先运行 chunk")
+            failed += 1
+            continue
+        t = time.time()
+        try:
+            cs = ChunkSet.model_validate_json(path.read_text("utf-8"))
+            rep = await indexer.index_paper(
+                load_ir(pid), collection=COLLECTION, library=library, chunks=cs
+            )
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            print(f"[ERR] {e['short']:<17} {type(exc).__name__}: {str(exc)[:200]}", flush=True)
+            continue
+        for k in (
+            "n_chunks",
+            "n_parents",
+            "n_elements",
+            "n_references",
+            "n_linked",
+            "n_citations",
+            "n_table_rows",
+        ):
+            total[k] += getattr(rep, k)
+        print(
+            f"[OK ] {e['short']:<17} 块 {rep.n_chunks:>3} 父块 {rep.n_parents:>3}"
+            f" 元素 {rep.n_elements:>3}"
+            f" 文献 {rep.n_references:>3}（库内 {rep.n_linked:>2}） 引用边 {rep.n_citations:>3}"
+            f" 数值行 {rep.n_table_rows:>4}  {time.time() - t:.0f}s"
+            + (f"  跳过 {rep.skipped}" if rep.skipped else ""),
+            flush=True,
+        )
+    where = "（未写向量库）" if no_vectors else f"Qdrant 集合 {collection}"
+    print(f"合计 {dict(total)}；{where}；失败 {failed} 篇")
+    return 1 if failed else 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -129,9 +276,22 @@ def main() -> int:
     p.add_argument("--force", action="store_true")
     p.add_argument("--concurrency", type=int, default=4)
     sub.add_parser("rebuild")
+    sub.add_parser("chunk")
+    p = sub.add_parser("index")
+    p.add_argument("--chunker", choices=["v1", "v2"], default="v2")
+    p.add_argument("--no-vectors", action="store_true", help="不调嵌入、不写 Qdrant")
+    p.add_argument("--paper", help="只入库一篇（papers.yaml 里的 short 名）")
+    p.add_argument("--vectors-only", action="store_true", help="只写向量和父块/元素，不调 LLM")
     args = ap.parse_args()
     if args.cmd == "parse":
         return asyncio.run(cmd_parse(args.force, args.concurrency))
+    if args.cmd == "index":
+        return asyncio.run(
+            cmd_index(args.chunker, args.no_vectors, args.paper, args.vectors_only),
+            loop_factory=asyncio.SelectorEventLoop,  # Windows 上 psycopg 异步模式需要
+        )
+    if args.cmd == "chunk":
+        return cmd_chunk()
     return cmd_rebuild()
 
 

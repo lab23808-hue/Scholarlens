@@ -19,6 +19,12 @@ from core.adapters.mineru_parser import MinerUParser
 from core.adapters.minio_blob import MinioBlobStore
 from core.adapters.multi_llm import MultiGatewayLLM
 from core.adapters.neo4j_graph import Neo4jGraphStore
+from core.adapters.postgres_docs import (
+    PostgresElementStore,
+    PostgresPaperRegistry,
+    PostgresParentStore,
+    PostgresReferenceStore,
+)
 from core.adapters.postgres_tables import PostgresTableStore
 from core.adapters.qdrant_store import QdrantVectorStore
 from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
@@ -43,6 +49,10 @@ def build_real_container() -> Container:
         nli=default_nli(llm, cheap_id),
         parser=default_parser(),
         blob=MinioBlobStore(),
+        registry=PostgresPaperRegistry(),
+        parent_store=PostgresParentStore(),
+        element_store=PostgresElementStore(),
+        reference_store=PostgresReferenceStore(),
         strong_model=strong_id,
         small_model=cheap_id,
     )

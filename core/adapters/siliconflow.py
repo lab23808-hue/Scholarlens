@@ -18,6 +18,8 @@ from core.adapters.bm25_sparse import LexicalSparseEncoder
 from core.config import settings
 from core.domain import Evidence
 
+EMBED_BATCH = 32
+
 
 class SiliconFlowEmbedder:
     def __init__(
@@ -41,17 +43,31 @@ class SiliconFlowEmbedder:
             raise RuntimeError("未配置 SL_SILICONFLOW_API_KEY")
         import httpx
 
+        dense: list[list[float]] = []
         async with httpx.AsyncClient(timeout=60.0, transport=self._transport) as client:
+            for start in range(0, len(texts), EMBED_BATCH):  # 接口单次输入条数有上限
+                dense += await self._embed_batch(client, texts[start : start + EMBED_BATCH])
+        return [(dense[i], self._sparse.encode(texts[i])) for i in range(len(texts))]
+
+    async def _embed_batch(self, client: Any, batch: list[str]) -> list[list[float]]:
+        import asyncio
+
+        import httpx
+
+        for attempt in range(4):
             resp = await client.post(
                 f"{self._base}/embeddings",
                 headers={"Authorization": f"Bearer {self._key}"},
-                json={"model": self._model, "input": texts},
+                json={"model": self._model, "input": batch},
             )
+            if resp.status_code in (429, 503) and attempt < 3:  # 限流：退避后重试
+                await asyncio.sleep(2 * (attempt + 1))
+                continue
             resp.raise_for_status()
             data = resp.json()["data"]
-        # 按 index 排序，保证与输入顺序一致
-        dense = [item["embedding"] for item in sorted(data, key=lambda d: d["index"])]
-        return [(dense[i], self._sparse.encode(texts[i])) for i in range(len(texts))]
+            # 按 index 排序，保证与输入顺序一致
+            return [item["embedding"] for item in sorted(data, key=lambda d: d["index"])]
+        raise httpx.HTTPError("embedding 重试仍失败")
 
 
 class SiliconFlowReranker:

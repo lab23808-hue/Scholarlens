@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from core.config import settings
@@ -22,6 +23,9 @@ CREATE TABLE IF NOT EXISTS result_rows (
     paper_id TEXT,
     block_id TEXT
 );
+ALTER TABLE result_rows ADD COLUMN IF NOT EXISTS element_id TEXT;
+ALTER TABLE result_rows ADD COLUMN IF NOT EXISTS conditions JSONB NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS result_rows_paper ON result_rows (paper_id);
 """
 
 
@@ -41,7 +45,9 @@ class PostgresTableStore:
         from sqlalchemy import text
 
         async with self._ensure().begin() as conn:
-            await conn.execute(text(_DDL))
+            for stmt in (x.strip() for x in _DDL.split(";")):
+                if stmt:
+                    await conn.execute(text(stmt))
 
     async def insert_rows(self, rows: list[ResultRow]) -> None:
         from sqlalchemy import text
@@ -51,8 +57,10 @@ class PostgresTableStore:
         async with self._ensure().begin() as conn:
             await conn.execute(
                 text(
-                    "INSERT INTO result_rows (method,dataset,metric,value,paper_id,block_id) "
-                    "VALUES (:method,:dataset,:metric,:value,:paper_id,:block_id)"
+                    "INSERT INTO result_rows "
+                    "(method,dataset,metric,value,paper_id,block_id,element_id,conditions) "
+                    "VALUES (:method,:dataset,:metric,:value,:paper_id,:block_id,:block_id,"
+                    "CAST(:conditions AS JSONB))"
                 ),
                 [
                     {
@@ -62,6 +70,7 @@ class PostgresTableStore:
                         "value": r.value,
                         "paper_id": r.source.paper_id if r.source else None,
                         "block_id": r.source.block_id if r.source else None,
+                        "conditions": json.dumps(r.conditions, ensure_ascii=False),
                     }
                     for r in rows
                 ],

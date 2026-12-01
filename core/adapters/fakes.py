@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from core.domain import Chunk, Evidence, Query
+from core.domain import Chunk, ElementRecord, Evidence, ParentBlock, Query, ReferenceRecord
 from core.ingest.schema import PaperIR, Provenance, ResultRow
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -56,12 +56,16 @@ def _sparse_dot(a: dict[int, float], b: dict[int, float]) -> float:
 
 
 def _match_filters(chunk: Chunk, filters: dict[str, Any]) -> bool:
-    """fake 支持 paper_id / paper_ids / collection 三类过滤键。"""
+    """fake 支持 paper_id / paper_ids / collection / levels / kinds 过滤键。"""
     if "paper_id" in filters and chunk.paper_id != filters["paper_id"]:
         return False
     if "paper_ids" in filters and chunk.paper_id not in filters["paper_ids"]:
         return False
     if "collection" in filters and chunk.collection != filters["collection"]:
+        return False
+    if "levels" in filters and int(chunk.level) not in filters["levels"]:
+        return False
+    if "kinds" in filters and chunk.kind not in filters["kinds"]:
         return False
     return True
 
@@ -92,6 +96,12 @@ class FakeVectorStore:
         return Evidence(
             id=cid, text=c.text, score=score, provenance=c.provenance, section_path=c.section_path
         )
+
+    async def delete_by_paper(self, paper_id: str) -> None:
+        for cid in [c for c, ch in self._chunks.items() if ch.paper_id == paper_id]:
+            self._chunks.pop(cid)
+            self._dense.pop(cid)
+            self._sparse.pop(cid)
 
     async def search_dense(
         self, vec: list[float], filters: dict[str, Any], limit: int
@@ -136,14 +146,39 @@ class FakeGraphStore:
     def __init__(self) -> None:
         self._out: dict[str, set[str]] = defaultdict(set)  # 引用
         self._in: dict[str, set[str]] = defaultdict(set)  # 被引
-        self._papers: set[str] = set()
+        self.works: dict[str, dict[str, Any]] = {}
+        self.edges: dict[tuple[str, str], dict[str, Any]] = {}
 
-    async def add_paper(self, paper_id: str) -> None:
-        self._papers.add(paper_id)
+    async def upsert_work(
+        self,
+        work_id: str,
+        *,
+        title: str = "",
+        title_norm: str = "",
+        year: int | None = None,
+        in_library: bool = True,
+    ) -> None:
+        self.works[work_id] = {
+            "title": title,
+            "title_norm": title_norm,
+            "year": year,
+            "in_library": in_library,
+        }
 
-    async def add_citation(self, src_paper_id: str, dst_paper_id: str) -> None:
+    async def add_citation(
+        self, src_paper_id: str, dst_paper_id: str, *, ref_id: str = "", n_contexts: int = 0
+    ) -> None:
         self._out[src_paper_id].add(dst_paper_id)
         self._in[dst_paper_id].add(src_paper_id)
+        self.edges[(src_paper_id, dst_paper_id)] = {"ref_id": ref_id, "n_contexts": n_contexts}
+
+    async def delete_citations_from(self, src_paper_id: str) -> None:
+        for dst in self._out.pop(src_paper_id, set()):
+            self._in[dst].discard(src_paper_id)
+            self.edges.pop((src_paper_id, dst), None)
+
+    def _in_library(self, work_id: str) -> bool:
+        return bool(self.works.get(work_id, {}).get("in_library", True))
 
     async def expand(self, seed_papers: list[str], hops: int) -> list[str]:
         seen: set[str] = set(seed_papers)
@@ -155,7 +190,7 @@ class FakeGraphStore:
             nxt -= seen
             seen |= nxt
             frontier = nxt
-        return sorted(seen - set(seed_papers))
+        return sorted(w for w in seen - set(seed_papers) if self._in_library(w))
 
 
 class FakeLLM:
@@ -267,3 +302,66 @@ class FakeBlobStore:
 
 def _null_provenance() -> Provenance:
     return Provenance(paper_id="unknown", block_id="unknown")
+
+
+class FakeParentStore:
+    def __init__(self) -> None:
+        self.items: dict[tuple[str, str], ParentBlock] = {}
+
+    async def upsert(self, parents: list[ParentBlock], *, chunker: str) -> None:
+        for p in parents:
+            self.items[(chunker, p.id)] = p
+
+    async def delete_by_paper(self, paper_id: str, *, chunker: str) -> None:
+        self.items = {
+            k: v for k, v in self.items.items() if not (k[0] == chunker and v.paper_id == paper_id)
+        }
+
+    async def get(self, ids: list[str], *, chunker: str) -> list[ParentBlock]:
+        return [self.items[(chunker, i)] for i in ids if (chunker, i) in self.items]
+
+
+class FakeElementStore:
+    def __init__(self) -> None:
+        self.items: dict[tuple[str, str], ElementRecord] = {}
+
+    async def upsert(self, elements: list[ElementRecord], *, chunker: str) -> None:
+        for e in elements:
+            self.items[(chunker, e.block_id)] = e
+
+    async def delete_by_paper(self, paper_id: str, *, chunker: str) -> None:
+        self.items = {
+            k: v for k, v in self.items.items() if not (k[0] == chunker and v.paper_id == paper_id)
+        }
+
+    async def get(self, block_ids: list[str], *, chunker: str) -> list[ElementRecord]:
+        return [self.items[(chunker, b)] for b in block_ids if (chunker, b) in self.items]
+
+    async def find(
+        self, paper_ids: list[str], kind: str, label_no: int, *, chunker: str
+    ) -> list[ElementRecord]:
+        return [
+            e
+            for (c, _), e in self.items.items()
+            if c == chunker
+            and e.paper_id in paper_ids
+            and e.kind == kind
+            and e.label_no == label_no
+        ]
+
+
+class FakeReferenceStore:
+    def __init__(self) -> None:
+        self.items: dict[str, ReferenceRecord] = {}
+
+    async def upsert(self, refs: list[ReferenceRecord]) -> None:
+        for r in refs:
+            self.items[r.ref_id] = r
+
+    async def delete_by_paper(self, paper_id: str) -> None:
+        self.items = {k: v for k, v in self.items.items() if v.paper_id != paper_id}
+
+    async def list_by_paper(self, paper_id: str) -> list[ReferenceRecord]:
+        return sorted(
+            (r for r in self.items.values() if r.paper_id == paper_id), key=lambda r: r.idx
+        )

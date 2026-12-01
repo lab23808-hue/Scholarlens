@@ -1,7 +1,9 @@
 """真实向量库 adapter：Qdrant（dense + sparse 混合 + payload 过滤）。
 
-实现 core.ports.VectorStore。payload 里存 paper_id / collection / section_path /
-provenance，过滤在召回阶段下推到 Qdrant。
+实现 core.ports.VectorStore。payload 里存 paper_id / collection / level / kind / label /
+parent_id / section_path / provenance 等，过滤在召回阶段下推到 Qdrant；常用过滤字段建了
+payload 索引。稀疏向量开启 IDF（Modifier.IDF）：文档侧只存词频饱和权重，IDF 由 Qdrant 按
+集合统计，不同集合（v1 / v2 切分）各算各的。
 ⚠️ 需运行中的 Qdrant（deploy/docker-compose.yml），无法在沙箱里联调。
 """
 
@@ -16,6 +18,15 @@ from core.ingest.schema import Provenance
 _COLLECTION = "scholarlens"
 _DENSE = "dense"
 _SPARSE = "sparse"
+_BATCH = 128
+_INDEXED = {
+    "paper_id": "keyword",
+    "collection": "keyword",
+    "level": "integer",
+    "kind": "keyword",
+    "label": "keyword",
+    "parent_id": "keyword",
+}
 
 
 class QdrantVectorStore:
@@ -46,8 +57,35 @@ class QdrantVectorStore:
             vectors_config={
                 _DENSE: models.VectorParams(size=self._dense_dim, distance=models.Distance.COSINE)
             },
-            sparse_vectors_config={_SPARSE: models.SparseVectorParams()},
+            sparse_vectors_config={
+                _SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)
+            },
         )
+        for field, schema in _INDEXED.items():
+            await client.create_payload_index(
+                self._collection, field_name=field, field_schema=schema
+            )
+
+    async def delete_by_paper(self, paper_id: str) -> None:
+        from qdrant_client import models
+
+        await self.ensure_collection()
+        await self._ensure().delete(
+            collection_name=self._collection,
+            points_selector=models.FilterSelector(
+                filter=models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="paper_id", match=models.MatchValue(value=paper_id)
+                        )
+                    ]
+                )
+            ),
+        )
+
+    async def count(self) -> int:
+        await self.ensure_collection()
+        return int((await self._ensure().count(self._collection)).count)
 
     async def upsert(
         self, chunks: list[Chunk], vectors: list[tuple[list[float], dict[int, float]]]
@@ -69,15 +107,27 @@ class QdrantVectorStore:
                     payload={
                         "chunk_id": chunk.id,
                         "paper_id": chunk.paper_id,
-                        "level": int(chunk.level),
-                        "text": chunk.text,
-                        "section_path": chunk.section_path,
                         "collection": chunk.collection or "default",
+                        "level": int(chunk.level),
+                        "kind": chunk.kind,
+                        "label": chunk.label,
+                        "parent_id": chunk.parent_id,
+                        "text": chunk.text,
+                        "context_prefix": chunk.context_prefix,
+                        "section_path": chunk.section_path,
+                        "mentions": chunk.mentions,
+                        "elements": chunk.elements,
+                        "cites": chunk.cites,
+                        "lang": chunk.lang,
+                        "tokens": chunk.tokens,
                         "provenance": chunk.provenance.model_dump(),
                     },
                 )
             )
-        await self._ensure().upsert(collection_name=self._collection, points=points)
+        for i in range(0, len(points), _BATCH):
+            await self._ensure().upsert(
+                collection_name=self._collection, points=points[i : i + _BATCH]
+            )
 
     def _filter(self, filters: dict[str, Any]) -> Any:
         from qdrant_client import models
@@ -94,6 +144,14 @@ class QdrantVectorStore:
                 models.FieldCondition(
                     key="paper_id", match=models.MatchAny(any=filters["paper_ids"])
                 )
+            )
+        if "levels" in filters:
+            conditions.append(
+                models.FieldCondition(key="level", match=models.MatchAny(any=filters["levels"]))
+            )
+        if "kinds" in filters:
+            conditions.append(
+                models.FieldCondition(key="kind", match=models.MatchAny(any=filters["kinds"]))
             )
         if "collection" in filters:
             conditions.append(

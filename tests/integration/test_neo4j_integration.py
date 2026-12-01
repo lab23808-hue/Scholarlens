@@ -16,7 +16,7 @@ async def graph(require):
 
     with contextlib.suppress(Exception):
         async with g._ensure().session() as s:
-            await s.run("MATCH (p:Paper) WHERE p.id STARTS WITH 'it_' DETACH DELETE p")
+            await s.run("MATCH (w:Work) WHERE w.id STARTS WITH 'it_' DETACH DELETE w")
     await g.close()
 
 

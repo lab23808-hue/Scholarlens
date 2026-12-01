@@ -11,16 +11,19 @@ from dataclasses import dataclass
 from core.adapters import fakes
 from core.agent.coordinator import ResearchCoordinator
 from core.config import settings
-from core.index.indexer import Indexer
+from core.index.indexer import Chunker, Indexer
 from core.index.registry import InMemoryPaperRegistry, PaperRegistry
 from core.index.table_extractor import TableExtractor
 from core.ports import (
     BlobStore,
+    ElementStore,
     Embedder,
     GraphStore,
     LLMClient,
     NLIModel,
+    ParentStore,
     Parser,
+    ReferenceStore,
     Reranker,
     TableStore,
     VectorStore,
@@ -48,6 +51,9 @@ class Container:
     parser: Parser | None = None  # PDF 解析器；未配置时 /ingest 无法解析
     blob: BlobStore | None = None
     registry: PaperRegistry | None = None
+    parent_store: ParentStore | None = None
+    element_store: ElementStore | None = None
+    reference_store: ReferenceStore | None = None
 
 
 def build_container(
@@ -62,6 +68,10 @@ def build_container(
     parser: Parser | None = None,
     blob: BlobStore | None = None,
     registry: PaperRegistry | None = None,
+    parent_store: ParentStore | None = None,
+    element_store: ElementStore | None = None,
+    reference_store: ReferenceStore | None = None,
+    chunker: Chunker | None = None,
     strong_model: str | None = None,  # 默认强模型 id（plan/write/qa）
     small_model: str | None = None,  # 默认小模型 id（reflect/改写）
 ) -> Container:
@@ -75,6 +85,9 @@ def build_container(
     nli = nli or fakes.FakeNLI()
     blob = blob or fakes.FakeBlobStore()
     registry = registry or InMemoryPaperRegistry()
+    parent_store = parent_store or fakes.FakeParentStore()
+    element_store = element_store or fakes.FakeElementStore()
+    reference_store = reference_store or fakes.FakeReferenceStore()
 
     retriever = HybridRetriever(
         embedder=embedder,
@@ -91,8 +104,14 @@ def build_container(
         table_extractor=TableExtractor(llm),
         table_store=table_store,
         graph_store=graph_store,
+        parent_store=parent_store,
+        element_store=element_store,
+        reference_store=reference_store,
+        registry=registry,
+        chunker=chunker,
         llm=llm,
         context_model=small_model,
+        small_model=small_model,
     )
     qa = QAService(llm=llm, retriever=retriever, verifier=verifier, model=strong_model)
     coordinator = ResearchCoordinator(
@@ -119,4 +138,7 @@ def build_container(
         parser=parser,
         blob=blob,
         registry=registry,
+        parent_store=parent_store,
+        element_store=element_store,
+        reference_store=reference_store,
     )
