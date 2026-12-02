@@ -8,6 +8,8 @@
     python -m eval.corpus_cli index --chunker v2 --no-vectors # 只写 Postgres、Neo4j，不调嵌入
     python -m eval.corpus_cli index --chunker v1 --vectors-only
         # 只写向量库和切分相关的父块、元素；复用已存的参考文献，不调用 LLM
+    python -m eval.corpus_cli backfill
+        # 补齐元素表 label_no/text（本地 + Postgres）、修正论文别名
 
 存档布局（本地，已加入 .gitignore）：
     eval/corpus/raw/<paper_id>.zip   MinerU 原始返回（content_list + images/）
@@ -188,6 +190,7 @@ async def cmd_index(
     from core.domain import ChunkSet
     from core.index.indexer import Indexer
     from core.index.table_extractor import TableExtractor
+    from core.llm.catalog import cheap_id
 
     entries = [e for e in load_manifest() if e.get("paper_id")]
     if only:
@@ -217,7 +220,7 @@ async def cmd_index(
         indexer = Indexer(
             embedder=embedder,
             vector_store=vs,
-            table_extractor=TableExtractor(llm, model="deepseek"),
+            table_extractor=TableExtractor(llm, model=cheap_id()),
             table_store=table_store,
             graph_store=graph,
             parent_store=PostgresParentStore(),
@@ -225,7 +228,7 @@ async def cmd_index(
             reference_store=PostgresReferenceStore(),
             registry=PostgresPaperRegistry(),
             llm=llm,
-            small_model="deepseek",
+            small_model=cheap_id(),
         )
     total: Counter[str] = Counter()
     failed = 0
@@ -269,6 +272,57 @@ async def cmd_index(
     return 1 if failed else 0
 
 
+async def cmd_backfill() -> int:
+    """补齐第 3 天切分文件缺的元素字段，并修正论文卡片别名；不改切块 id 和内容。
+
+    - 元素表 label_no：从 label（Table 2 / Figure 1 / Eq. 4）取数字
+    - 元素表 text：取同 id 元素块的检索文本
+    - 写回本地切分文件，并按 block_id upsert 到 Postgres paper_elements
+    - papers 表别名去掉基座模型名（LLAMA 2 之类）
+    """
+    import re
+
+    from core.adapters.postgres_docs import (
+        PostgresElementStore,
+        PostgresPaperRegistry,
+        init_doc_tables,
+    )
+    from core.domain import ChunkSet
+    from core.index.paper_card import clean_aliases
+
+    await init_doc_tables()
+    store = PostgresElementStore()
+    for chunker in ("v1", "v2"):
+        n_no = n_text = 0
+        for f in sorted((CHUNKS / chunker).glob("*.json")):
+            cs = ChunkSet.model_validate_json(f.read_text("utf-8"))
+            text_of = {c.id: c.text for c in cs.chunks}
+            for e in cs.elements:
+                if e.label_no is None and e.label and (m := re.search(r"(\d+)", e.label)):
+                    e.label_no = int(m.group(1))
+                    n_no += 1
+                if not e.text:
+                    t = text_of.get(f"{e.paper_id}:E:{e.block_id.split(':')[-1]}", "")
+                    if t:
+                        e.text = t
+                        n_text += 1
+            f.write_text(cs.model_dump_json(indent=1), "utf-8", newline="\n")
+            if cs.elements:
+                await store.upsert(cs.elements, chunker=chunker)
+        print(f"[{chunker}] 补 label_no {n_no} 条、text {n_text} 条（本地 + Postgres）")
+    reg = PostgresPaperRegistry()
+    fixed = 0
+    for meta in await reg.list(COLLECTION):
+        clean = clean_aliases(meta.aliases)
+        if clean != meta.aliases:
+            print(f"别名 {meta.title[:40]}：去掉 {sorted(set(meta.aliases) - set(clean))}")
+            meta.aliases = clean
+            await reg.add(meta)
+            fixed += 1
+    print(f"论文别名修正 {fixed} 篇")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -282,9 +336,12 @@ def main() -> int:
     p.add_argument("--no-vectors", action="store_true", help="不调嵌入、不写 Qdrant")
     p.add_argument("--paper", help="只入库一篇（papers.yaml 里的 short 名）")
     p.add_argument("--vectors-only", action="store_true", help="只写向量和父块/元素，不调 LLM")
+    sub.add_parser("backfill", help="补齐元素表 label_no/text、修正论文别名")
     args = ap.parse_args()
     if args.cmd == "parse":
         return asyncio.run(cmd_parse(args.force, args.concurrency))
+    if args.cmd == "backfill":
+        return asyncio.run(cmd_backfill(), loop_factory=asyncio.SelectorEventLoop)
     if args.cmd == "index":
         return asyncio.run(
             cmd_index(args.chunker, args.no_vectors, args.paper, args.vectors_only),

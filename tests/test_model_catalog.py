@@ -18,10 +18,13 @@ def test_catalog_only_includes_configured(monkeypatch):
 
     monkeypatch.setattr(settings, "llm_api_key", "k")
     monkeypatch.setattr(settings, "llm_api_base", "https://airouter/v1")
+    monkeypatch.setattr(settings, "claude_small_model", "claude-haiku-5-5")
     monkeypatch.setattr(settings, "deepseek_api_key", None)
     cat = build_catalog()
     assert "opus" in cat and "haiku" in cat
     assert "deepseek" not in cat  # 没配 key → 不出现
+    monkeypatch.setattr(settings, "claude_small_model", "")
+    assert "haiku" not in build_catalog()  # 网关没有小模型 → 不出现
 
 
 def test_catalog_includes_deepseek_when_keyed(monkeypatch):

@@ -36,15 +36,22 @@ class RetrievalExample:
     gold: dict[str, int] = field(default_factory=dict)
     unreachable: list[str] = field(default_factory=list)
     quotes: dict[str, str] = field(default_factory=dict)
+    gold_answer: str = ""
+    key_points: list[str] = field(default_factory=list)
 
 
-def load_candidates(path: str | Path) -> list[RetrievalExample]:
-    """读取 eval/reports/questions/candidates.jsonl；同一证据块重复标注时取最高 grade。"""
+def load_candidates(path: str | Path, *, keep_excluded: bool = False) -> list[RetrievalExample]:
+    """读取 eval/reports/questions/candidates.jsonl；同一证据块重复标注时取最高 grade。
+
+    默认跳过 EXCLUDED 里标准证据有误的题。
+    """
     out: list[RetrievalExample] = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         d = json.loads(line)
+        if not keep_excluded and d["qid"] in EXCLUDED:
+            continue
         gold: dict[str, int] = {}
         unreachable: list[str] = []
         quotes: dict[str, str] = {}
@@ -68,9 +75,18 @@ def load_candidates(path: str | Path) -> list[RetrievalExample]:
                 gold=gold,
                 unreachable=unreachable,
                 quotes=quotes,
+                gold_answer=d.get("gold_answer", ""),
+                key_points=list(d.get("key_points") or []),
             )
         )
     return out
+
+
+# 标准证据有误、已删除的题（用户 2026-12-02 定）
+EXCLUDED = {
+    "location-01": "证据 b96（Table 10 和 Table 3）与题目问的 Table 2 无关",
+    "citation-02": "证据是 ALiBi 自己的摘要，不是 PI 引用 ALiBi 的句子",
+}
 
 
 def load_jsonl(path: str | Path) -> list[EvalExample]:

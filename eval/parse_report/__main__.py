@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from core.llm.catalog import cheap_id
 from eval.parse_report.render import IndexRow, build_report, write_index
 from eval.parse_report.sources import EVAL_DIR, PaperSource, from_corpus, from_store
 
@@ -15,7 +16,7 @@ DEFAULT_OUT = {
     "corpus": EVAL_DIR / "reports" / "parse",
     "store": EVAL_DIR / "reports" / "parse_store",
 }
-DEFAULT_JUDGE_MODEL = "deepseek"  # 模型目录里的 id；比 deepseek-pro 快约 10 倍，判断质量相近
+DEFAULT_JUDGE_MODEL = cheap_id()  # 模型目录的默认小模型（批量判断用便宜模型）
 
 
 async def _report(src: PaperSource, out: Path, args: argparse.Namespace, llm: Any) -> IndexRow:

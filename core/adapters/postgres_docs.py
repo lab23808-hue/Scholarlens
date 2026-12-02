@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from core.config import settings
-from core.domain import ElementRecord, ParentBlock, ReferenceRecord
+from core.domain import ElementRecord, ParentBlock, ReferenceRecord, label_text
 from core.index.registry import PaperMeta
 from core.ingest.schema import BBox
 
@@ -262,10 +262,17 @@ class PostgresElementStore(_PgStore):
     async def find(
         self, paper_ids: builtins.list[str], kind: str, label_no: int, *, chunker: str
     ) -> builtins.list[ElementRecord]:
+        # 第 3、4 天入库的元素没有写 label_no，按编号文本（Table 2 / Figure 1 / Eq. 4）兜底
         rows = await self._rows(
             "SELECT * FROM paper_elements WHERE chunker=:c AND paper_id = ANY(:p) "
-            "AND kind=:k AND label_no=:n ORDER BY paper_id",
-            {"c": chunker, "p": paper_ids, "k": kind, "n": label_no},
+            "AND kind=:k AND (label_no=:n OR label=:l) ORDER BY paper_id",
+            {
+                "c": chunker,
+                "p": paper_ids,
+                "k": kind,
+                "n": label_no,
+                "l": label_text(kind, label_no),
+            },
         )
         return [_element(r) for r in rows]
 

@@ -35,6 +35,17 @@ class Settings(BaseSettings):
     small_model: str = "claude-haiku-5-5"  # Reflector / query 改写 / 上下文前缀
     llm_api_base: str | None = None  # 如 https://airouter.cloud/v1
     llm_api_key: str | None = None
+    # Claude 网关的协议：openai（OpenAI 兼容，/v1/chat/completions）| anthropic（Anthropic
+    # Messages 协议，即 Claude Code 用的 ANTHROPIC_BASE_URL，/v1/messages）
+    llm_api_protocol: str = "openai"
+    # 模型目录里 Claude 的底层模型名；claude_small_model 留空表示网关没有小模型，
+    # 默认小模型就落到 deepseek-chat
+    claude_model: str = "claude-opus-5-5"
+    claude_small_model: str = "claude-haiku-5-5"
+    # Claude 小模型单独的网关（可选）：留空时和强模型共用 llm_api_base / llm_api_key / 协议
+    claude_small_api_base: str | None = None
+    claude_small_api_key: str | None = None
+    claude_small_api_protocol: str | None = None
     # DeepSeek 官方直连（商业化时供用户选择的低价模型）
     deepseek_api_base: str = "https://api.deepseek.com/v1"
     deepseek_api_key: str | None = None

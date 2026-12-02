@@ -97,6 +97,11 @@ class ElementRecord(BaseModel):
     text: str = ""  # 元素块的检索文本（无元素块时为空）
 
 
+def label_text(kind: str, no: int) -> str:
+    """元素编号的规范文本，与切分时的 label 一致：Table 2 / Figure 1 / Eq. 4。"""
+    return {"table": f"Table {no}", "figure": f"Figure {no}"}.get(kind, f"Eq. {no}")
+
+
 class ReferenceRecord(BaseModel):
     """一条结构化的参考文献。linked_paper_id 指向库内论文（按规范化标题匹配）。"""
 
@@ -153,6 +158,17 @@ class Evidence(BaseModel):
     score: float = 0.0
     provenance: Provenance
     section_path: list[str] = Field(default_factory=list)
+    # 检索流水线（core/retrieval/pipeline.py）用的切块元数据；旧路径不读，保持默认值
+    level: int | None = None
+    kind: str = "text"
+    label: str | None = None
+    parent_id: str | None = None
+    mentions: list[str] = Field(default_factory=list)
+    elements: list[str] = Field(default_factory=list)
+    tokens: int = 0
+    # 在上下文里的角色：hit 检索命中 / label 编号直取 / parent 父块 /
+    # attachment 图表附件 / mention 提及该图表的正文
+    role: str = "hit"
 
     model_config = {"frozen": False}
 

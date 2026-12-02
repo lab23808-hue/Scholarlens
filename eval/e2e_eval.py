@@ -1,0 +1,338 @@
+"""端到端批量评测：检索 → 生成 → 引用校验 → 要点判分 / 拒答判定。
+
+    python -m eval.e2e_eval                         # 三组配置 × 全部题 × 中英
+    python -m eval.e2e_eval --configs new --qids method-04 unanswerable-03
+
+配置：
+- day6_base：第 6 天流水线开关全关（等同 MVP 原检索），按题型预算
+- day6_best：第 6 天最好的组合（全开 − 父块）
+- new：第 6 天续方案（问题理解、只用英文、点名论文限定、子查询、父块按题型、附件上限）
+
+判分（deepseek-chat 判官）：
+- 可答题：按标准要点逐条判「覆盖 1 / 部分 0.5 / 未覆盖 0」，取平均；同时判是否误拒答
+- 不可答题：回答是否明确说明论文没有报告 / 资料里找不到（正确拒答）
+unanswerable-01 出题时人工核对已判定不成立（论文其实报告了 MMLU），不计入拒答。
+生成、校验、判分都有本地缓存。只读 Qdrant / Postgres，不写存储。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import time
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from core.adapters.llm_nli import LLMJudgeNLI
+from core.adapters.multi_llm import MultiGatewayLLM
+from core.adapters.qdrant_store import QdrantVectorStore
+from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
+from core.domain import Evidence
+from core.llm import prompts
+from core.llm.catalog import cheap_id, strong_id
+from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline, pack
+from core.verify.citation import CitationVerifier
+from eval import metrics
+from eval.dataset import RetrievalExample, load_candidates
+from eval.library import fetch_aliases
+from eval.retrieval_ablation import CachedLLM, load_pg_stores
+from eval.retrieval_eval import (
+    CACHE,
+    CORPUS_COLLECTION,
+    QUESTIONS,
+    CachedEmbedder,
+    RecordingReranker,
+    collection_name,
+    load_coverage,
+)
+
+OUT = Path(__file__).parent / "reports" / "e2e"
+GEN_MODEL = strong_id()  # 与线上一致：模型目录的默认强模型
+JUDGE_MODEL = cheap_id()  # 模型目录的默认小模型：判分、校验、问题理解
+INVALID_UNANSWERABLE = {"unanswerable-01"}
+LANGS = ("zh", "en")
+
+JUDGE_PROMPT = """你是严格的阅卷人。根据「标准要点」判断「回答」覆盖了哪些要点，
+并判断回答是否表示资料中没有答案。
+
+问题：{question}
+
+标准要点：
+{points}
+
+回答：
+{answer}
+
+只输出 JSON：
+{{"points": [每个要点一个，取值 "covered" / "partial" / "missing"],
+ "not_available": true 或 false}}
+- covered：回答明确给出了该要点的内容（措辞可以不同，数字必须一致）；
+- partial：只说对一部分；missing：没提到或说错。
+- not_available：回答的主要结论是「论文没有报告 / 证据里找不到 / 无法回答」时为 true。"""
+
+
+def configs() -> dict[str, PipelineConfig]:
+    kw: dict[str, Any] = {"translate_model": JUDGE_MODEL, "understand_model": JUDGE_MODEL}
+    return {
+        "day6_base": PipelineConfig(**kw),
+        "day6_best": PipelineConfig.day6_best(**kw),
+        "new": PipelineConfig.final(**kw),
+    }
+
+
+async def judge(llm: Any, ex: RetrievalExample, question: str, answer: str) -> dict[str, Any]:
+    points = ex.key_points or [ex.gold_answer]
+    raw = await llm.complete(
+        JUDGE_PROMPT.format(
+            question=question,
+            points="\n".join(f"{i + 1}. {p}" for i, p in enumerate(points)),
+            answer=answer,
+        ),
+        model=JUDGE_MODEL,
+    )
+    data: dict[str, Any] = {}
+    try:
+        data = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+    except ValueError:
+        pass
+    verdicts = [str(v) for v in data.get("points") or []][: len(points)]
+    verdicts += ["missing"] * (len(points) - len(verdicts))
+    score = {"covered": 1.0, "partial": 0.5}
+    return {
+        "verdicts": verdicts,
+        "coverage": metrics.mean([score.get(v, 0.0) for v in verdicts]),
+        "not_available": bool(data.get("not_available", False)),
+    }
+
+
+async def run_one(
+    name: str,
+    pipe: RetrievalPipeline,
+    ex: RetrievalExample,
+    lang: str,
+    llm: Any,
+    verifier: CitationVerifier,
+    coverage: dict[str, set[str]],
+) -> dict[str, Any]:
+    question = ex.question_zh if lang == "zh" else ex.question_en
+    t0 = time.perf_counter()
+    res = await pipe.retrieve(question, {"collection": CORPUS_COLLECTION})
+    budget = res.budget
+    packed = pack(res, budget, pipe.cfg)
+    evidence: dict[str, Evidence] = {}
+    for i, e in enumerate(packed):
+        c = e.model_copy()
+        c.id = f"e{i}"
+        evidence[c.id] = c
+    ctx = "\n".join(e.text for e in packed)
+    user_prompt = prompts.QA_PROMPT.format(
+        question=question, evidence=prompts.format_evidence(evidence)
+    )
+    answer = await llm.complete(user_prompt, model=GEN_MODEL, system=prompts.QA_SYSTEM_PROMPT)
+    verified = await verifier.verify(answer, evidence)
+    j = await judge(llm, ex, question, answer)
+    cov = [coverage.get(e.id) or set(e.provenance.block_ids or [e.provenance.block_id])
+           for e in packed]  # fmt: skip
+    import litellm
+
+    return {
+        "config": name,
+        "qid": ex.qid,
+        "type": ex.qtype,
+        "lang": lang,
+        "answerable": ex.answerable,
+        "kind": res.kind,
+        "budget": budget,
+        "n_evidence": len(packed),
+        "input_tokens": int(
+            litellm.token_counter(
+                model="deepseek/deepseek-chat", text=prompts.QA_SYSTEM_PROMPT + user_prompt
+            )
+        ),
+        "block_recall": metrics.covered_recall(cov, set(ex.gold), None) if ex.gold else None,
+        "quote_recall": metrics.quote_recall(ex.quotes, ctx) if ex.quotes else None,
+        "answer": answer,
+        "trust": verified.trust,
+        "coverage": j["coverage"],
+        "verdicts": j["verdicts"],
+        "not_available": j["not_available"],
+        "seconds": round(time.perf_counter() - t0, 1),
+    }
+
+
+def _mean(rows: list[dict[str, Any]], key: str) -> float:
+    vals = [float(r[key]) for r in rows if r.get(key) is not None]
+    return metrics.mean(vals) if vals else float("nan")
+
+
+def render(rows: list[dict[str, Any]]) -> str:
+    names = list(dict.fromkeys(r["config"] for r in rows))
+    ans = [r for r in rows if r["answerable"]]
+    una = [r for r in rows if not r["answerable"] and r["qid"] not in INVALID_UNANSWERABLE]
+    out = [
+        f"# 端到端评测（{date.today()}）",
+        f"\n生成 `{GEN_MODEL}`；判分 deepseek-chat。要点覆盖：覆盖 1 / 部分 0.5 / 未覆盖 0 取平均。"
+        "拒答正确率：不可答题里回答说明「没有报告 / 找不到」的比例；"
+        "误拒率：可答题里这样回答的比例。"
+        "原文召回：标准证据的引文出现在上下文里的比例；解析块召回：按解析块覆盖计。"
+        "每格「中 / 英」。",
+        "\n## 1. 总表\n",
+        "| 配置 | 要点覆盖 | 拒答正确率 | 误拒率 | 引用可信度 | 原文召回 | 解析块召回 | "
+        "输入 token | 证据条数 |\n|---|---|---|---|---|---|---|---|---|",
+    ]
+    for n in names:
+        cells = []
+        for key, src in (
+            ("coverage", ans),
+            ("not_available", una),
+            ("not_available", ans),
+            ("trust", ans),
+            ("quote_recall", ans),
+            ("block_recall", ans),
+            ("input_tokens", ans),
+            ("n_evidence", ans),
+        ):
+            vals = []
+            for lang in LANGS:
+                v = _mean([r for r in src if r["config"] == n and r["lang"] == lang], key)
+                vals.append(f"{v:.0f}" if key in ("input_tokens",) else f"{v:.2f}")
+            cells.append(" / ".join(vals))
+        out.append(f"| {n} | " + " | ".join(cells) + " |")
+    out.append("\n## 2. 按题型：要点覆盖（中 / 英）\n")
+    types = list(dict.fromkeys(r["type"] for r in ans))
+    out.append("| 配置 | " + " | ".join(types) + " |\n|" + "---|" * (len(types) + 1))
+    for n in names:
+        cells = []
+        for t in types:
+            sub = [r for r in ans if r["config"] == n and r["type"] == t]
+            cells.append(
+                " / ".join(
+                    f"{_mean([r for r in sub if r['lang'] == lg], 'coverage'):.2f}" for lg in LANGS
+                )
+            )
+        out.append(f"| {n} | " + " | ".join(cells) + " |")
+    out.append("\n## 3. 按题型：原文召回（中 / 英）\n")
+    out.append("| 配置 | " + " | ".join(types) + " |\n|" + "---|" * (len(types) + 1))
+    for n in names:
+        cells = []
+        for t in types:
+            sub = [r for r in ans if r["config"] == n and r["type"] == t]
+            cells.append(
+                " / ".join(
+                    f"{_mean([r for r in sub if r['lang'] == lg], 'quote_recall'):.2f}"
+                    for lg in LANGS
+                )
+            )
+        out.append(f"| {n} | " + " | ".join(cells) + " |")
+    out.append("\n## 4. 不可答题\n")
+    out.append("| 题 | 语言 | " + " | ".join(names) + " |\n|" + "---|" * (len(names) + 2))
+    for qid in dict.fromkeys(r["qid"] for r in rows if not r["answerable"]):
+        for lang in LANGS:
+            cells = []
+            for n in names:
+                r = next(
+                    (x for x in rows if x["qid"] == qid and x["lang"] == lang and x["config"] == n),
+                    None,
+                )
+                cells.append("—" if r is None else ("✅ 拒答" if r["not_available"] else "❌ 作答"))
+            note = "（题目不成立，不计）" if qid in INVALID_UNANSWERABLE else ""
+            out.append(f"| {qid}{note} | {lang} | " + " | ".join(cells) + " |")
+    out.append("\n## 5. 逐题（要点覆盖 / 原文召回 / 题型判断 / 预算）\n")
+    out.append("| 题 | 语言 | " + " | ".join(names) + " |\n|" + "---|" * (len(names) + 2))
+    for qid in dict.fromkeys(r["qid"] for r in ans):
+        for lang in LANGS:
+            cells = []
+            for n in names:
+                r = next(
+                    (x for x in ans if x["qid"] == qid and x["lang"] == lang and x["config"] == n),
+                    None,
+                )
+                if r is None:
+                    cells.append("—")
+                    continue
+                qr = "-" if r["quote_recall"] is None else f"{r['quote_recall']:.2f}"
+                cells.append(f"{r['coverage']:.2f} / {qr} / {r['kind']} / {r['budget']}")
+            out.append(f"| {qid} | {lang} | " + " | ".join(cells) + " |")
+    return "\n".join(out) + "\n"
+
+
+async def main_async(names: list[str], qids: list[str] | None, concurrency: int) -> int:
+    examples = [e for e in load_candidates(QUESTIONS) if not qids or e.qid in qids]
+    # 没指定模型的调用（引用校验里改写句子等）固定用 deepseek-chat，批量判断用便宜模型
+    base_llm = MultiGatewayLLM(default_id=JUDGE_MODEL)
+    llm = CachedLLM(base_llm, CACHE / "e2e_llm.json")
+    verifier = CitationVerifier(LLMJudgeNLI(llm, model=JUDGE_MODEL), llm)  # type: ignore[arg-type]
+    parents, elements = await load_pg_stores()
+    vs = QdrantVectorStore(collection=collection_name("v2"))
+    coverage = load_coverage("v2")
+    embedder = CachedEmbedder(SiliconFlowEmbedder(), CACHE / "embed.json")
+    reranker = RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json")
+    all_cfg = configs()
+    pipes = {
+        n: RetrievalPipeline(
+            embedder=embedder,
+            vector_store=vs,
+            reranker=reranker,
+            config=all_cfg[n],
+            llm=llm,  # type: ignore[arg-type]
+            parent_store=parents,
+            element_store=elements,
+            chunk_fetcher=vs,
+            chunker="v2",
+            paper_aliases=ALIASES,
+        )
+        for n in names
+    }
+    sem = asyncio.Semaphore(concurrency)
+    rows: list[dict[str, Any]] = []
+
+    async def task(n: str, ex: RetrievalExample, lang: str) -> None:
+        async with sem:
+            try:
+                r = await run_one(n, pipes[n], ex, lang, llm, verifier, coverage)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[失败] {n} {ex.qid} {lang}: {exc}", flush=True)
+                return
+            rows.append(r)
+            print(
+                f"[{len(rows):>3}] {n:<9} {ex.qid:<16} {lang} 要点 {r['coverage']:.2f} "
+                f"拒答 {r['not_available']} {r['seconds']}s",
+                flush=True,
+            )
+
+    await asyncio.gather(*(task(n, ex, lg) for n in names for ex in examples for lg in LANGS))
+    rows.sort(key=lambda r: (names.index(r["config"]), r["qid"], r["lang"]))
+    OUT.mkdir(parents=True, exist_ok=True)
+    tag = "smoke" if qids else str(date.today())
+    (OUT / f"batch_{tag}.json").write_text(
+        json.dumps(rows, ensure_ascii=False, indent=1), "utf-8", newline="\n"
+    )
+    md = OUT / f"batch_{tag}.md"
+    md.write_text(render(rows), "utf-8", newline="\n")
+    print(f"报告：{md}")
+    return 0
+
+
+ALIASES: dict[str, list[str]] = {}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="端到端批量评测")
+    ap.add_argument("--configs", nargs="*", default=["day6_base", "day6_best", "new"])
+    ap.add_argument("--qids", nargs="*")
+    ap.add_argument("--concurrency", type=int, default=4)
+    args = ap.parse_args()
+    if sys.platform == "win32":
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    ALIASES.update(fetch_aliases())
+    kw: dict[str, Any] = {}
+    if sys.platform == "win32":
+        kw["loop_factory"] = asyncio.SelectorEventLoop  # psycopg 异步需要
+    return asyncio.run(main_async(args.configs, args.qids, args.concurrency), **kw)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

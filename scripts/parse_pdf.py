@@ -152,11 +152,13 @@ async def run(
     pages = None
     if judge:
         from core.adapters.multi_llm import MultiGatewayLLM
+        from core.llm.catalog import cheap_id
         from eval.parse_report.judge import judge_paper, summarize
 
-        print("      LLM 检查图表中（deepseek-chat，只判有图表的页）…", flush=True)
+        model = cheap_id()
+        print(f"      LLM 检查图表中（{model}，只判有图表的页）…", flush=True)
         pages = await judge_paper(
-            src, MultiGatewayLLM(), model="deepseek", cache_dir=out / "judge", force=force
+            src, MultiGatewayLLM(), model=model, cache_dir=out / "judge", force=force
         )
         s = summarize(pages)
         bad = {k: v for k, v in s["by_dimension"].items() if v}

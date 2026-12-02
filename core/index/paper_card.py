@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import re
+
 from pydantic import BaseModel, Field
 
 from core.ingest.schema import PaperIR
@@ -49,6 +51,20 @@ def _dedupe(items: list[str]) -> list[str]:
     return list(seen.values())[:15]
 
 
+# 论文用到的基座模型名（LLaMA、Llama 2、GPT-4…）会被模型误当成论文别名，
+# 这些名字在很多论文里都出现，路由会把问题误识别成这篇论文
+_BASE_MODEL = re.compile(
+    r"^(llama|gpt|bert|t5|transformer|mistral|qwen|palm|opt|bloom|falcon|mpt|pythia)"
+    r"[\s\-]*[\d.]*[a-z]?$",
+    re.I,
+)
+
+
+def clean_aliases(items: list[str]) -> list[str]:
+    """别名去重并去掉基座模型名。"""
+    return [a for a in _dedupe(items) if not _BASE_MODEL.match(a)]
+
+
 async def extract_card(paper: PaperIR, llm: LLMClient, *, model: str | None = None) -> PaperCard:
     sections: list[str] = []
     for b in paper.blocks:
@@ -64,7 +80,7 @@ async def extract_card(paper: PaperIR, llm: LLMClient, *, model: str | None = No
     )
     card = await llm.structured(prompt, PaperCard, model=model)
     return PaperCard(
-        aliases=_dedupe(card.aliases),
+        aliases=clean_aliases(card.aliases),
         methods=_dedupe(card.methods),
         datasets=_dedupe(card.datasets),
         metrics=_dedupe(card.metrics),

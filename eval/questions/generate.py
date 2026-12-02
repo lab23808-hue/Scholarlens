@@ -24,11 +24,12 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from core.ingest.schema import Block, PaperIR
+from core.llm.catalog import cheap_id
 
 EVAL = Path(__file__).resolve().parent.parent
 CORPUS = EVAL / "corpus"
 OUT = EVAL / "reports" / "questions"
-MODEL = "deepseek"
+MODEL = cheap_id()  # 模型目录的默认小模型
 MATERIAL_LIMIT = 30000  # 每次调用给的材料最多多少字符
 TEXT_BLOCK_LIMIT = 600
 TABLE_ROW_LIMIT = 1800

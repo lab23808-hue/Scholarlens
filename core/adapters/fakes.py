@@ -15,7 +15,15 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from core.domain import Chunk, ElementRecord, Evidence, ParentBlock, Query, ReferenceRecord
+from core.domain import (
+    Chunk,
+    ElementRecord,
+    Evidence,
+    ParentBlock,
+    Query,
+    ReferenceRecord,
+    label_text,
+)
 from core.ingest.schema import PaperIR, Provenance, ResultRow
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -94,8 +102,22 @@ class FakeVectorStore:
     def _to_evidence(self, cid: str, score: float) -> Evidence:
         c = self._chunks[cid]
         return Evidence(
-            id=cid, text=c.text, score=score, provenance=c.provenance, section_path=c.section_path
+            id=cid,
+            text=c.text,
+            score=score,
+            provenance=c.provenance,
+            section_path=c.section_path,
+            level=int(c.level),
+            kind=c.kind,
+            label=c.label,
+            parent_id=c.parent_id,
+            mentions=c.mentions,
+            elements=c.elements,
+            tokens=c.tokens,
         )
+
+    async def fetch(self, chunk_ids: list[str]) -> list[Evidence]:
+        return [self._to_evidence(c, 0.0) for c in chunk_ids if c in self._chunks]
 
     async def delete_by_paper(self, paper_id: str) -> None:
         for cid in [c for c, ch in self._chunks.items() if ch.paper_id == paper_id]:
@@ -340,13 +362,14 @@ class FakeElementStore:
     async def find(
         self, paper_ids: list[str], kind: str, label_no: int, *, chunker: str
     ) -> list[ElementRecord]:
+        label = label_text(kind, label_no)
         return [
             e
             for (c, _), e in self.items.items()
             if c == chunker
             and e.paper_id in paper_ids
             and e.kind == kind
-            and e.label_no == label_no
+            and (e.label_no == label_no or e.label == label)
         ]
 
 

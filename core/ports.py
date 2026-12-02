@@ -54,6 +54,13 @@ class VectorStore(Protocol):
 
 
 @runtime_checkable
+class ChunkFetcher(Protocol):
+    """按 chunk_id 取回切块（向量库实现）。检索流水线的提及扩展用。"""
+
+    async def fetch(self, chunk_ids: list[str]) -> list[Evidence]: ...
+
+
+@runtime_checkable
 class Reranker(Protocol):
     """Cross-Encoder 精排（bge-reranker-v2-m3）。"""
 

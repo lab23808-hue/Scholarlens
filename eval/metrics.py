@@ -150,3 +150,45 @@ def citation_block_precision(cited: list[set[str]], gold: set[str]) -> float:
     if not cited:
         return 1.0
     return sum(1 for c in cited if c & gold) / len(cited)
+
+
+# --------------------------------------------------------------------------- #
+# 原文口径：标准证据的引文出现在上下文里即算召回
+#
+# 按解析块计时，元素块里复制的提及句、父块/大块里包含的证据都可能被漏记；
+# 按引文内容计则不管证据被装进哪种切块，只要文字送到了模型面前就算。
+# --------------------------------------------------------------------------- #
+
+SHINGLE = 5
+
+
+def _shingles(words: list[str], n: int = SHINGLE) -> set[tuple[str, ...]]:
+    if len(words) < n:
+        return {tuple(words)} if words else set()
+    return {tuple(words[i : i + n]) for i in range(len(words) - n + 1)}
+
+
+def quote_found(quote: str, context: str, threshold: float = 0.6) -> bool:
+    """引文里被上下文中出现的 5 词片段覆盖到的词占 threshold 以上即算找到。
+
+    按片段覆盖而不是整句匹配：引文中间常有省略号、公式写法差异或插入的「(Equation 1)」。
+    """
+    q = _toks(quote)
+    if not q:
+        return False
+    if len(q) < SHINGLE:
+        return " ".join(q) in " ".join(_toks(context))
+    ctx = _shingles(_toks(context))
+    covered = [False] * len(q)
+    for i in range(len(q) - SHINGLE + 1):
+        if tuple(q[i : i + SHINGLE]) in ctx:
+            covered[i : i + SHINGLE] = [True] * SHINGLE
+    return sum(covered) / len(q) >= threshold
+
+
+def quote_recall(quotes: dict[str, str], context: str) -> float:
+    """quotes：标准证据块 → 引文。没有引文的证据不计入分母；都没有时返回 1.0。"""
+    valid = [q for q in quotes.values() if q.strip()]
+    if not valid:
+        return 1.0
+    return sum(quote_found(q, context) for q in valid) / len(valid)

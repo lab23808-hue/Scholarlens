@@ -123,8 +123,17 @@ def test_siliconflow_satisfies_ports():
 def test_litellm_custom_endpoint_prefix():
     from core.adapters.litellm_client import LiteLLMClient
 
-    c = LiteLLMClient(default_model="claude-opus-5-5", api_base="https://x/v1", api_key="k")
+    c = LiteLLMClient(
+        default_model="claude-opus-5-5", api_base="https://x/v1", api_key="k", protocol="openai"
+    )
     assert c._model(None) == "openai/claude-opus-5-5"  # 自定义网关加前缀
     assert c._model("openai/foo") == "openai/foo"  # 已含 provider 不重复加
     c2 = LiteLLMClient(default_model="claude-opus-5-5", api_base="")
     assert c2._model(None) == "claude-opus-5-5"  # 官方 SDK 不加前缀
+    c3 = LiteLLMClient(
+        default_model="claude-opus-4-8",
+        api_base="http://gw:8888",
+        api_key="k",
+        protocol="anthropic",
+    )
+    assert c3._model(None) == "anthropic/claude-opus-4-8"  # Anthropic 协议网关

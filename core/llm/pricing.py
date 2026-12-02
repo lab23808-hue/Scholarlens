@@ -18,6 +18,7 @@ class Price:
 # 估算值，上线前以真实账单校准
 PRICES: dict[str, Price] = {
     "claude-opus-5-5": Price(input_per_1k=0.11, output_per_1k=0.55),
+    "claude-opus-4-8": Price(input_per_1k=0.11, output_per_1k=0.55),
     "claude-haiku-5-5": Price(input_per_1k=0.007, output_per_1k=0.035),
     "deepseek-chat": Price(input_per_1k=0.001, output_per_1k=0.002),
     "deepseek-v4-pro": Price(input_per_1k=0.004, output_per_1k=0.012),

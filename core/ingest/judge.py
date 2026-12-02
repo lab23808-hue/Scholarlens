@@ -21,7 +21,6 @@ from pydantic import BaseModel, Field
 from core.ingest.schema import BBox, Block, PaperIR
 
 JUDGE_VERSION = "fig-table-v3"
-DEFAULT_MODEL = "deepseek"  # 模型目录 id，对应 deepseek-chat
 
 # key → (报告里显示的名称, 判定标准)
 DIMENSIONS: dict[str, tuple[str, str]] = {
@@ -180,7 +179,7 @@ def page_inputs(paper: PaperIR, page_texts: list[str]) -> dict[int, dict[str, st
 # --------------------------------------------------------------------------- #
 
 
-async def judge_page(llm: Any, inputs: dict[str, str], *, model: str) -> dict[str, Any]:
+async def judge_page(llm: Any, inputs: dict[str, str], *, model: str | None) -> dict[str, Any]:
     dims = "\n".join(f"- {k}（{name}）：{desc}" for k, (name, desc) in DIMENSIONS.items())
     prompt = _PROMPT.format(dims=dims, **inputs)
     err = ""
@@ -210,7 +209,7 @@ async def judge_paper(
     page_texts: list[str],
     llm: Any,
     *,
-    model: str = DEFAULT_MODEL,
+    model: str | None = None,  # 不指定时用 LLM 客户端的默认小模型（模型目录的 cheap_id）
     concurrency: int = 8,
     skip_pages: dict[int, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:

@@ -33,7 +33,10 @@ class MultiGatewayLLM:
         self._default_id = default_id or default_cheap_id(self._catalog)
         self._clients: dict[str, LiteLLMClient] = {
             mid: LiteLLMClient(
-                default_model=spec.model, api_base=spec.api_base, api_key=spec.api_key
+                default_model=spec.model,
+                api_base=spec.api_base,
+                api_key=spec.api_key,
+                protocol=spec.protocol,
             )
             for mid, spec in self._catalog.items()
         }

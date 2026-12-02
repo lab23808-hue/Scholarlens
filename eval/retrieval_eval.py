@@ -55,6 +55,35 @@ def _key(*parts: str) -> str:
     return hashlib.sha1("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
+def save_cache(path: Path, data: Any) -> None:
+    """先写临时文件再替换，进程中途被结束也不会留下半截 JSON。
+
+    Windows 上并发任务同时替换同一个文件会偶发「拒绝访问」，短暂等待后重试。
+    """
+    import time
+
+    tmp = path.with_suffix(f"{path.suffix}.{id(data)}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), "utf-8", newline="\n")
+    for attempt in range(10):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError:
+            time.sleep(0.05 * (attempt + 1))
+    tmp.unlink(missing_ok=True)  # 这次没写成，下次写缓存时会带上
+
+
+def load_cache(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text("utf-8"))
+    except json.JSONDecodeError:
+        print(f"[提示] 缓存 {path.name} 损坏，重新开始", file=sys.stderr)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 # --------------------------------------------------------------------------- #
 # 切块 → 覆盖的解析块
 # --------------------------------------------------------------------------- #
@@ -102,9 +131,7 @@ class CachedEmbedder:
     def __init__(self, inner: SiliconFlowEmbedder, path: Path) -> None:
         self._inner = inner
         self._path = path
-        self._cache: dict[str, list[float]] = (
-            json.loads(path.read_text("utf-8")) if path.exists() else {}
-        )
+        self._cache: dict[str, list[float]] = load_cache(path)
         self._sparse = LexicalSparseEncoder()  # 与 SiliconFlowEmbedder 同一个本地编码器，不计费
 
     async def embed(self, texts: list[str]) -> list[tuple[list[float], dict[int, float]]]:
@@ -114,7 +141,7 @@ class CachedEmbedder:
             fresh = await self._inner.embed(todo)
             for t, (dense, _) in zip(todo, fresh, strict=True):
                 self._cache[_key(settings.embedding_model, t)] = dense
-            self._path.write_text(json.dumps(self._cache), "utf-8", newline="\n")
+            save_cache(self._path, self._cache)
         return [(self._cache[k], self._sparse.encode(t)) for t, k in zip(texts, keys, strict=True)]
 
 
@@ -124,9 +151,7 @@ class RecordingReranker:
     def __init__(self, inner: SiliconFlowReranker, path: Path) -> None:
         self._inner = inner
         self._path = path
-        self._cache: dict[str, list[list[float]]] = (
-            json.loads(path.read_text("utf-8")) if path.exists() else {}
-        )
+        self._cache: dict[str, list[list[float]]] = load_cache(path)
         self.last_candidates: list[Evidence] = []
 
     async def rerank(self, query: str, candidates: list[Evidence], top_k: int) -> list[Evidence]:
@@ -136,7 +161,7 @@ class RecordingReranker:
             pos = {id(c): i for i, c in enumerate(candidates)}
             ranked = await self._inner.rerank(query, list(candidates), top_k)
             self._cache[k] = [[pos[id(e)], e.score] for e in ranked]
-            self._path.write_text(json.dumps(self._cache), "utf-8", newline="\n")
+            save_cache(self._path, self._cache)
         out: list[Evidence] = []
         for idx, score in self._cache[k]:
             ev = candidates[int(idx)].model_copy()

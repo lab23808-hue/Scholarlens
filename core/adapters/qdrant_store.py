@@ -166,10 +166,29 @@ class QdrantVectorStore:
         return Evidence(
             id=p["chunk_id"],
             text=p["text"],
-            score=point.score,
+            score=getattr(point, "score", None) or 0.0,
             provenance=Provenance(**p["provenance"]),
             section_path=p.get("section_path", []),
+            level=p.get("level"),
+            kind=p.get("kind") or "text",
+            label=p.get("label"),
+            parent_id=p.get("parent_id"),
+            mentions=p.get("mentions") or [],
+            elements=p.get("elements") or [],
+            tokens=p.get("tokens") or 0,
         )
+
+    async def fetch(self, chunk_ids: list[str]) -> list[Evidence]:
+        """按 chunk_id 取回切块（提及扩展用），顺序与输入一致，缺失的跳过。"""
+        if not chunk_ids:
+            return []
+        points = await self._ensure().retrieve(
+            collection_name=self._collection,
+            ids=[_uuid(c) for c in chunk_ids],
+            with_payload=True,
+        )
+        by_id = {p.payload["chunk_id"]: self._to_evidence(p) for p in points}
+        return [by_id[c] for c in chunk_ids if c in by_id]
 
     async def search_dense(
         self, vec: list[float], filters: dict[str, Any], limit: int
