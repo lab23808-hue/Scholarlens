@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     contextual_timeout: float = 30.0
     # 混合检索：每一路召回的超时（秒）。<=0 表示不限制。
     retrieval_path_timeout: float = 15.0
+    # 第 8 天：每题的上下文快照（预算条、证据状态、最终 prompt）写到 data/context/
+    context_snapshot: bool = False
     qdrant_url: str = "http://localhost:6333"
     neo4j_uri: str = "bolt://localhost:7687"
     neo4j_user: str = "neo4j"
@@ -49,6 +51,10 @@ class Settings(BaseSettings):
     # DeepSeek 官方直连（商业化时供用户选择的低价模型）
     deepseek_api_base: str = "https://api.deepseek.com/v1"
     deepseek_api_key: str | None = None
+    # --- 第 8 天：分场景模型（方案 B5；填模型目录里的 id，留空按档位取默认）---
+    qa_model: str | None = None  # 快速问答生成，默认强模型（opus）
+    research_model: str | None = None  # 深度研究写作，默认强模型
+    judge_model: str | None = None  # 引用校验 / 评测判官，默认小模型；必须与问答模型不同厂商
 
     # --- 向量化 / 重排（硅基流动 API，无需 GPU；key 写在 .env）---
     embedding_model: str = "BAAI/bge-m3"

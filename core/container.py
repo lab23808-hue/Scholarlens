@@ -30,6 +30,7 @@ from core.ports import (
 )
 from core.qa import QAService
 from core.retrieval.hybrid import HybridRetriever
+from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline
 from core.verify.citation import CitationVerifier
 
 
@@ -74,6 +75,7 @@ def build_container(
     chunker: Chunker | None = None,
     strong_model: str | None = None,  # 默认强模型 id（plan/write/qa）
     small_model: str | None = None,  # 默认小模型 id（reflect/改写）
+    paper_aliases: dict[str, list[str]] | None = None,  # 论文简称，问题理解与引用检索用
 ) -> Container:
     """任何未显式注入的 port 都用 fake 兜底。生产环境把真实 adapter 传进来即可。"""
     embedder = embedder or fakes.FakeEmbedder()
@@ -98,6 +100,21 @@ def build_container(
         path_timeout=settings.retrieval_path_timeout,
     )
     verifier = CitationVerifier(nli, llm)
+    # 第 8 天：快速问答改用第 7 天流水线 + 上下文组装；模型按场景取（SL_QA_MODEL 等）
+    pipeline = RetrievalPipeline(
+        embedder=embedder,
+        vector_store=vector_store,
+        reranker=reranker,
+        config=PipelineConfig.day8(translate_model=small_model, understand_model=small_model),
+        llm=llm,
+        parent_store=parent_store,
+        element_store=element_store,
+        reference_store=reference_store,
+        table_store=table_store,
+        graph_store=graph_store,
+        paper_aliases=paper_aliases or {},
+    )
+    count_tokens = llm.token_counter(strong_model) if hasattr(llm, "token_counter") else None
     indexer = Indexer(
         embedder=embedder,
         vector_store=vector_store,
@@ -113,7 +130,10 @@ def build_container(
         context_model=small_model,
         small_model=small_model,
     )
-    qa = QAService(llm=llm, retriever=retriever, verifier=verifier, model=strong_model)
+    qa = QAService(
+        llm=llm, retriever=retriever, verifier=verifier, model=strong_model,
+        pipeline=pipeline, count_tokens=count_tokens,
+    )  # fmt: skip
     coordinator = ResearchCoordinator(
         llm=llm,
         retriever=retriever,

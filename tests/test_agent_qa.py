@@ -12,6 +12,8 @@ async def indexed_container(paper):
     """装好一篇论文、可直接问答的容器。"""
     c = build_container()
     await c.indexer.index_paper(paper)
+    # 拒答阈值是按真实重排模型（bge-reranker）标定的，假重排的分数不可比：这里关掉
+    c.qa._pipeline.cfg.refuse_threshold = 0.0
     return c
 
 

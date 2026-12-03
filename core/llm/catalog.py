@@ -110,3 +110,42 @@ def strong_id() -> str:
 def cheap_id() -> str:
     """当前配置下的默认小模型 id：批量抽取、判断、改写、翻译、问题理解、评测判分。"""
     return default_cheap_id(build_catalog())
+
+
+def _vendor(spec: ModelSpec) -> str:
+    """模型厂商：Claude 网关是 anthropic 协议，其余按 OpenAI 兼容端点算（deepseek 等）。"""
+    return "anthropic" if spec.protocol == "anthropic" else spec.model.split("-")[0]
+
+
+def judge_id(qa: str | None = None) -> str:
+    """引用校验 / 评测判官的模型 id（第 8 天，方案 B5）。
+
+    配置了 SL_JUDGE_MODEL 就用它；否则默认小模型，但必须和问答生成模型不同厂商，
+    避免同一个模型给自己打分，冲突时换成目录里另一个厂商的模型（优先便宜的）。
+    """
+    catalog = build_catalog()
+    if settings.judge_model and settings.judge_model in catalog:
+        return settings.judge_model
+    gen = qa or prompt_model()
+    if gen not in catalog:
+        return default_cheap_id(catalog)
+    mine = _vendor(catalog[gen])
+    others = [s.id for s in catalog.values() if _vendor(s) != mine]
+    return (default_cheap_id({k: v for k, v in catalog.items() if k in others}) if others
+            else default_cheap_id(catalog))
+
+
+def prompt_model() -> str:
+    """快速问答生成模型：SL_QA_MODEL，未配置时用强模型（用户 12-03 定用 Opus）。"""
+    catalog = build_catalog()
+    if settings.qa_model and settings.qa_model in catalog:
+        return settings.qa_model
+    return default_strong_id(catalog)
+
+
+def research_model() -> str:
+    """深度研究写作模型：SL_RESEARCH_MODEL，未配置时用强模型。"""
+    catalog = build_catalog()
+    if settings.research_model and settings.research_model in catalog:
+        return settings.research_model
+    return default_strong_id(catalog)

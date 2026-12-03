@@ -92,7 +92,7 @@ async def test_per_request_model_flows_to_llm():
             super().__init__(responses=["ans [e0]."] * 5)
             self.models = []
 
-        async def complete(self, prompt, *, model=None, system=None):
+        async def complete(self, prompt, *, model=None, system=None, temperature=None):
             self.models.append(model)
             return await super().complete(prompt, model=model, system=system)
 

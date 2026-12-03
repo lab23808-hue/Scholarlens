@@ -10,7 +10,7 @@ LiteLLMClient。未指定时用便宜档模型（deepseek-chat 等）。
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 from pydantic import BaseModel
 
@@ -56,9 +56,7 @@ class MultiGatewayLLM:
         system: str | None = None,
         temperature: float | None = None,
     ) -> str:
-        return await self._resolve(model).complete(
-            prompt, system=system, temperature=temperature
-        )
+        return await self._resolve(model).complete(prompt, system=system, temperature=temperature)
 
     def stream(
         self, prompt: str, *, model: str | None = None, system: str | None = None
@@ -69,3 +67,19 @@ class MultiGatewayLLM:
         self, prompt: str, schema: type[T], *, model: str | None = None
     ) -> T:
         return await self._resolve(model).structured(prompt, schema)
+
+    def token_counter(self, model: str | None = None) -> Callable[[str], int]:
+        """按模型实际分词计数（第 8 天上下文预算用）；litellm 不认识的模型退回估算。"""
+        import litellm
+
+        from core.text.tokens import estimate_tokens
+
+        name = self._catalog[model or self._default_id].model
+
+        def count(text: str) -> int:
+            try:
+                return int(litellm.token_counter(model=name, text=text))
+            except Exception:  # noqa: BLE001 - 计数失败不影响问答
+                return estimate_tokens(text)
+
+        return count

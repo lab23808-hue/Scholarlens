@@ -94,10 +94,13 @@ class CachedLLM:
         if temperature is not None:
             parts.append(f"t={temperature}")
         k = _key(*parts)
-        if k not in self._cache:
-            self._cache[k] = await self._inner.complete(
+        if not self._cache.get(k, "").strip():  # 空回答（网关偶发）不缓存，下次重试
+            out = await self._inner.complete(
                 prompt, model=model, system=system, temperature=temperature
             )
+            if not out.strip():
+                return out
+            self._cache[k] = out
             save_cache(self._path, self._cache)
         return self._cache[k]
 

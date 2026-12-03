@@ -163,7 +163,16 @@ class QdrantVectorStore:
                     key="collection", match=models.MatchValue(value=filters["collection"])
                 )
             )
-        return models.Filter(must=conditions) if conditions else None
+        must_not: list[Any] = []
+        if filters.get("exclude_paper_ids"):  # 第 8 天：拒答阈值标定时构造「库里没有答案」的负例
+            must_not.append(
+                models.FieldCondition(
+                    key="paper_id", match=models.MatchAny(any=filters["exclude_paper_ids"])
+                )
+            )
+        if not conditions and not must_not:
+            return None
+        return models.Filter(must=conditions or None, must_not=must_not or None)
 
     def _to_evidence(self, point: Any) -> Evidence:
         p = point.payload

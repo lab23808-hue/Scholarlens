@@ -14,6 +14,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+
 from core.adapters.mineru_cloud import MinerUCloudParser
 from core.adapters.mineru_parser import MinerUParser
 from core.adapters.minio_blob import MinioBlobStore
@@ -39,6 +42,7 @@ def build_real_container() -> Container:
     strong_id = default_strong_id(catalog)
     cheap_id = default_cheap_id(catalog)
     llm = MultiGatewayLLM(catalog, default_id=cheap_id)
+    reference_store = PostgresReferenceStore()
     return build_container(
         llm=llm,
         embedder=_embedder(),
@@ -52,10 +56,30 @@ def build_real_container() -> Container:
         registry=PostgresPaperRegistry(),
         parent_store=PostgresParentStore(),
         element_store=PostgresElementStore(),
-        reference_store=PostgresReferenceStore(),
+        reference_store=reference_store,
+        paper_aliases=_aliases(),
         strong_model=strong_id,
         small_model=cheap_id,
     )
+
+
+def _aliases() -> dict[str, list[str]]:
+    """论文简称 + 标题 + 卡片别名（问题理解、引用检索用）；连不上库时返回空，不影响启动。"""
+    from core.index.paper_card import clean_aliases
+
+    async def load() -> dict[str, list[str]]:
+        metas = await PostgresPaperRegistry().list(None)
+        return {
+            m.paper_id: list(dict.fromkeys([m.title, *clean_aliases(list(m.aliases))]))
+            for m in metas
+        }
+
+    try:
+        if sys.platform == "win32":
+            return asyncio.run(load(), loop_factory=asyncio.SelectorEventLoop)
+        return asyncio.run(load())
+    except Exception:  # noqa: BLE001 - 启动时库还没起，先空着
+        return {}
 
 
 def default_nli(llm: LLMClient, cheap_model_id: str) -> NLIModel:

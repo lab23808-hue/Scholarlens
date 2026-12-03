@@ -103,12 +103,22 @@ class LiteLLMClient:
         if temperature is not None:
             extra["temperature"] = temperature
         with obs.generation(obs._context().feature or "complete", concrete, prompt) as sink:
-            resp = await litellm.acompletion(
-                model=self._model(model),
-                messages=self._messages(prompt, system),
-                fallbacks=self._fallbacks or None,
-                **extra,
-            )
+            try:
+                resp = await litellm.acompletion(
+                    model=self._model(model),
+                    messages=self._messages(prompt, system),
+                    fallbacks=self._fallbacks or None,
+                    **extra,
+                )
+            except litellm.exceptions.UnsupportedParamsError:
+                # 有的模型（如 Opus 5.5）只接受 temperature=1：去掉参数重试，其余不变
+                extra.pop("temperature", None)
+                resp = await litellm.acompletion(
+                    model=self._model(model),
+                    messages=self._messages(prompt, system),
+                    fallbacks=self._fallbacks or None,
+                    **extra,
+                )
             self._meter(model, resp)
             content = resp.choices[0].message.content or ""
             pt, ct = self._tokens(resp)

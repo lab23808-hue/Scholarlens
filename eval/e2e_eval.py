@@ -30,10 +30,12 @@ from core.adapters.llm_nli import LLMJudgeNLI
 from core.adapters.multi_llm import MultiGatewayLLM
 from core.adapters.qdrant_store import QdrantVectorStore
 from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
-from core.domain import Evidence
 from core.llm import prompts
-from core.llm.catalog import cheap_id, strong_id
+from core.llm.catalog import judge_id, prompt_model
+from core.qa import generate
+from core.retrieval.context import assemble
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline, pack
+from core.retrieval.snapshot import render_snapshot
 from core.verify.citation import CitationVerifier
 from eval import metrics
 from eval.dataset import RetrievalExample, load_candidates
@@ -50,8 +52,9 @@ from eval.retrieval_eval import (
 )
 
 OUT = Path(__file__).parent / "reports" / "e2e"
-GEN_MODEL = strong_id()  # 与线上一致：模型目录的默认强模型
-JUDGE_MODEL = cheap_id()  # 模型目录的默认小模型：判分、校验、问题理解
+SNAP = Path(__file__).parent / "reports" / "context"  # 第 8 天：每题上下文快照
+GEN_MODEL = prompt_model()  # 快速问答生成（第 8 天起按 SL_QA_MODEL，默认 Opus）
+JUDGE_MODEL = judge_id(GEN_MODEL)  # 判分 / 校验 / 问题理解；与生成不同厂商
 INVALID_UNANSWERABLE = {"unanswerable-01"}
 LANGS = ("zh", "en")
 
@@ -81,6 +84,7 @@ def configs() -> dict[str, PipelineConfig]:
         "day6_best": PipelineConfig.day6_best(**kw),
         "day6b": PipelineConfig.day6b(**kw),  # 第 6 天续方案（不含第 7 天的引用检索、数值行）
         "new": PipelineConfig.final(**kw),  # 当前方案（第 7 天）
+        "day8": PipelineConfig.day8(**kw),  # 第 8 天：组装 + 新提示词（拒答阈值默认关）
     }
 
 
@@ -121,18 +125,42 @@ async def run_one(
     question = ex.question_zh if lang == "zh" else ex.question_en
     t0 = time.perf_counter()
     res = await pipe.retrieve(question, {"collection": CORPUS_COLLECTION})
-    budget = res.budget
-    packed = pack(res, budget, pipe.cfg)
-    evidence: dict[str, Evidence] = {}
-    for i, e in enumerate(packed):
-        c = e.model_copy()
-        c.id = f"e{i}"
-        evidence[c.id] = c
+    if name == "day8":  # 第 8 天：阈值 + 新组装 + 新提示词 + 快照
+        cp = assemble(res, question, pipe.cfg, titles=pipe.short_names)
+        budget = cp.budget
+        # 召回指标按原始证据（e0… 之前的 id）算；并入的同块切块也算放进去了
+        packed = [i.ev for i in cp.items if i.status in ("kept", "merged")]
+        evidence = cp.evidence
+        user_prompt = cp.prompt or ""
+        SNAP.mkdir(parents=True, exist_ok=True)
+        (SNAP / f"{ex.qid}_{lang}.html").write_text(
+            render_snapshot(cp, f"{ex.qid} {lang}"), "utf-8", newline="\n"
+        )
+        answer, fallback = (
+            (prompts.REFUSAL_TEXT, False)
+            if cp.refused
+            else await generate(llm, user_prompt, cp.system, GEN_MODEL)
+        )
+        refused = cp.refused or prompts.is_refusal(answer)
+        sys_prompt = cp.system
+    else:
+        budget = res.budget
+        packed = pack(res, budget, pipe.cfg)
+        evidence = {}
+        for i, e in enumerate(packed):
+            c = e.model_copy()
+            c.id = f"e{i}"
+            evidence[c.id] = c
+        user_prompt = prompts.QA_PROMPT_V1.format(
+            question=question, evidence=prompts.format_evidence(evidence)
+        )
+        answer = await llm.complete(
+            user_prompt, model=GEN_MODEL, system=prompts.QA_SYSTEM_PROMPT_V1
+        )
+        refused = prompts.is_refusal(answer)
+        sys_prompt = prompts.QA_SYSTEM_PROMPT_V1
+        fallback = False
     ctx = "\n".join(e.text for e in packed)
-    user_prompt = prompts.QA_PROMPT.format(
-        question=question, evidence=prompts.format_evidence(evidence)
-    )
-    answer = await llm.complete(user_prompt, model=GEN_MODEL, system=prompts.QA_SYSTEM_PROMPT)
     verified = await verifier.verify(answer, evidence)
     j = await judge(llm, ex, question, answer)
     cov = [coverage.get(e.id) or set(e.provenance.block_ids or [e.provenance.block_id])
@@ -147,10 +175,10 @@ async def run_one(
         "answerable": ex.answerable,
         "kind": res.kind,
         "budget": budget,
-        "n_evidence": len(packed),
+        "n_evidence": len(evidence),
         "input_tokens": int(
             litellm.token_counter(
-                model="deepseek/deepseek-chat", text=prompts.QA_SYSTEM_PROMPT + user_prompt
+                model="deepseek/deepseek-chat", text=sys_prompt + user_prompt
             )
         ),
         "block_recall": metrics.covered_recall(cov, set(ex.gold), None) if ex.gold else None,
@@ -160,6 +188,8 @@ async def run_one(
         "coverage": j["coverage"],
         "verdicts": j["verdicts"],
         "not_available": j["not_available"],
+        "refused": refused,
+        "fallback": fallback,  # 生成为空（content_filter）后用旧系统提示词重试
         "seconds": round(time.perf_counter() - t0, 1),
     }
 
@@ -176,13 +206,16 @@ def render(rows: list[dict[str, Any]]) -> str:
     out = [
         f"# 端到端评测（{date.today()}）",
         f"\n生成 `{GEN_MODEL}`；判分 deepseek-chat。要点覆盖：覆盖 1 / 部分 0.5 / 未覆盖 0 取平均。"
-        "拒答正确率：不可答题里回答说明「没有报告 / 找不到」的比例；"
+        "拒答正确率：不可答题里回答说明「没有报告 / 找不到」的比例"
+        "（判官判断，允许同时说明相关内容）；"
         "误拒率：可答题里这样回答的比例。"
+        "系统拒答：`refused` 字段为真（阈值拒答或只输出拒答文案），分「不可答 / 可答」两组看。"
         "原文召回：标准证据的引文出现在上下文里的比例；解析块召回：按解析块覆盖计。"
         "每格「中 / 英」。",
         "\n## 1. 总表\n",
-        "| 配置 | 要点覆盖 | 拒答正确率 | 误拒率 | 引用可信度 | 原文召回 | 解析块召回 | "
-        "输入 token | 证据条数 |\n|---|---|---|---|---|---|---|---|---|",
+        "| 配置 | 要点覆盖 | 拒答正确率 | 误拒率 | 系统拒答（不可答） | 系统拒答（可答） | "
+        "引用可信度 | 原文召回 | 解析块召回 | 输入 token | 证据条数 |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for n in names:
         cells = []
@@ -190,6 +223,8 @@ def render(rows: list[dict[str, Any]]) -> str:
             ("coverage", ans),
             ("not_available", una),
             ("not_available", ans),
+            ("refused", una),
+            ("refused", ans),
             ("trust", ans),
             ("quote_recall", ans),
             ("block_recall", ans),
@@ -238,7 +273,11 @@ def render(rows: list[dict[str, Any]]) -> str:
                     (x for x in rows if x["qid"] == qid and x["lang"] == lang and x["config"] == n),
                     None,
                 )
-                cells.append("—" if r is None else ("✅ 拒答" if r["not_available"] else "❌ 作答"))
+                cells.append(
+                    "—" if r is None
+                    else ("✅ 说明没有" if r["not_available"] else "❌ 作答")
+                    + ("（系统拒答）" if r.get("refused") else "")
+                )
             note = "（题目不成立，不计）" if qid in INVALID_UNANSWERABLE else ""
             out.append(f"| {qid}{note} | {lang} | " + " | ".join(cells) + " |")
     out.append("\n## 5. 逐题（要点覆盖 / 原文召回 / 题型判断 / 预算）\n")

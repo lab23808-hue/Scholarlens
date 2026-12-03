@@ -98,6 +98,9 @@ class PipelineConfig:
     max_rows: int = 5  # 数值行最多几行
     max_row_tables: int = 3  # 数值行所在的表最多带几张
     expand_seeds: int = 3  # 模式 B：取重排前几条所在的论文作种子
+    # 第 8 天：阈值（重排分数 0–1；0 = 不启用），由 eval/refusal_calib.py 标定
+    refuse_threshold: float = 0.0  # τ_refuse：重排第一名低于它且没有结构化命中 → 拒答
+    keep_threshold: float = 0.0  # τ_keep：重排分数低于它的命中在组装时丢弃
     translate_model: str | None = None
     understand_model: str | None = None
 
@@ -120,9 +123,20 @@ class PipelineConfig:
 
     @classmethod
     def final(cls, **kw: Any) -> PipelineConfig:
-        """当前方案（第 7 天）：第 6 天续方案 + 引用检索 + 数值行；模式 B 默认关。"""
+        """第 7 天方案：第 6 天续方案 + 引用检索 + 数值行；模式 B 默认关。"""
         flags = {f: True for f in (*SWITCHES, *NEW_SWITCHES, *DAY7_SWITCHES)}
         return cls(**{**flags, **kw})
+
+    @classmethod
+    def day8(cls, **kw: Any) -> PipelineConfig:
+        """第 8 天方案：检索同第 7 天；组装、提示词在 context.py / prompts.py。
+
+        拒答阈值 τ_refuse 默认关（用户 12-03 定）：重排分数饱和（可答题几乎都 > 0.93），
+        现有不可答题是「论文没报告某项」，证据高度相关、分数 0.96–0.99，阈值拦不住，
+        拒答由生成模型读证据判断（端到端不可答题 8/8 说明没有）；0.95 时还误拒了 1 道
+        可答题。开关保留，需要时传 refuse_threshold。τ_keep 同样默认关。
+        """
+        return cls.final(**kw)
 
 
 SWITCHES = (
@@ -147,6 +161,8 @@ NEW_SWITCHES = (
 DAY7_SWITCHES = ("citation_graph", "numeric_rows")  # citation_expand 不在默认方案里
 LARGE_KINDS = ("method", "comparison", "survey")  # 证据预算放宽的题型
 PARENT_KINDS = ("method", "comparison")  # 父块替换的题型
+# 不经重排、按结构直接命中的证据：不受 τ_keep / τ_refuse 影响（方案 B3）
+STRUCTURED_ROLES = frozenset({"label", "reference", "citing", "row", "row_table"})
 
 
 def budget_for(kind: str, small: int = 3500, large: int = 5000) -> int:
@@ -175,6 +191,22 @@ class RetrievalResult:
     @property
     def budget(self) -> int:
         return budget_for(self.kind)
+
+    @property
+    def top_score(self) -> float:
+        """重排第一名的分数（主查询与各子查询的重排结果取最高），拒答阈值看它。
+
+        没有重排结果时（只走结构化路径）退回 ranked 里检索命中的最高分。
+        """
+        tops = [lst[0].score for lst in (self.reranked, *self.sub_ranked.values()) if lst]
+        if tops:
+            return max(tops)
+        return max((e.score for e in self.ranked if e.role == "hit"), default=0.0)
+
+    @property
+    def structured(self) -> bool:
+        """有结构化命中（编号直取、参考文献、引用段落、数值行）：不按阈值拒答。"""
+        return any(e.role in STRUCTURED_ROLES for e in self.ranked)
 
 
 def kind_from_route(r: RouteResult) -> str:
@@ -425,6 +457,11 @@ class RetrievalPipeline:
             else None
         )
 
+    @property
+    def short_names(self) -> dict[str, str]:
+        """paper_id → 简称（证据抬头用）。"""
+        return dict(self._short_of)
+
     async def _translate(self, text: str) -> str | None:
         if self._llm is None:
             return None
@@ -454,6 +491,9 @@ class RetrievalPipeline:
             )
         kind = u.kind if u else kind_from_route(r)
         papers = list(dict.fromkeys([*(u.papers if u else []), *s.papers]))
+        excluded = set((filters or {}).get("exclude_paper_ids") or ())
+        if excluded:  # 标定负例：被排除的论文当作库里没有，不按它限定范围
+            papers = [p for p in papers if p not in excluded]
 
         queries = {"orig": text}
         if s.lang == "zh":
@@ -595,7 +635,7 @@ class RetrievalPipeline:
 
         async def one(q: SubQuery) -> list[Evidence]:
             f = dict(base_filters)
-            if q.paper:
+            if q.paper and q.paper not in base_filters.get("exclude_paper_ids", ()):
                 f["paper_ids"] = [q.paper]
             dv, sv = vecs[q.query]
             dense, sparse = await asyncio.gather(

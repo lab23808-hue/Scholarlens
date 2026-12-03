@@ -65,10 +65,12 @@ def _sparse_dot(a: dict[int, float], b: dict[int, float]) -> float:
 
 
 def _match_filters(chunk: Chunk, filters: dict[str, Any]) -> bool:
-    """fake 支持 paper_id / paper_ids / collection / levels / kinds / cites 过滤键。"""
+    """fake 支持 paper_id / paper_ids / exclude_paper_ids / collection / levels / kinds / cites。"""
     if "paper_id" in filters and chunk.paper_id != filters["paper_id"]:
         return False
     if "paper_ids" in filters and chunk.paper_id not in filters["paper_ids"]:
+        return False
+    if chunk.paper_id in filters.get("exclude_paper_ids", ()):
         return False
     if "collection" in filters and chunk.collection != filters["collection"]:
         return False
