@@ -49,9 +49,16 @@ class MultiGatewayLLM:
         return client
 
     async def complete(
-        self, prompt: str, *, model: str | None = None, system: str | None = None
+        self,
+        prompt: str,
+        *,
+        model: str | None = None,
+        system: str | None = None,
+        temperature: float | None = None,
     ) -> str:
-        return await self._resolve(model).complete(prompt, system=system)
+        return await self._resolve(model).complete(
+            prompt, system=system, temperature=temperature
+        )
 
     def stream(
         self, prompt: str, *, model: str | None = None, system: str | None = None

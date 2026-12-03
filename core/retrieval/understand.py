@@ -43,12 +43,16 @@ Return ONLY a JSON object:
  "papers": ["short names from the list that the question explicitly refers to"],
  "sub_queries": [{{"query": "English search query", "paper": "short name or null"}}]}}
 
-kind:
-- fact: one specific fact; numeric: asks for a number/score/count;
+kind (decide by what the ANSWER needs, not by question words like "how"/"why"):
+- fact: one specific point (a setting, choice, procedure, definition, formula, \
+or a single stated reason) that one passage of one paper states directly;
+- numeric: asks for a number/score/count ("how many" counts as numeric);
 - location: asks about a numbered table/figure/equation/section;
-- method: why/how a method works (needs a chain of reasons);
+- method: explains WHY a method works, needing a chain of reasons across several \
+passages (phenomenon -> cause -> consequence -> solution);
 - comparison: compares two or more papers/methods;
 - survey: overview/evolution across several papers; citation: who cites whom.
+Test for fact vs method: if one or two sentences from one paragraph can answer it, it is fact.
 sub_queries: only for method/comparison/survey, at most {max_sub}, each covering ONE need:
 - comparison: one per (paper, compared aspect);
 - method: one per step of the mechanism (phenomenon, cause, consequence, solution);
@@ -128,7 +132,9 @@ async def understand(
         papers=", ".join(sorted(shorts)), max_sub=MAX_SUB, question=question
     )
     try:
-        raw = await asyncio.wait_for(llm.complete(prompt, model=model), timeout=wait_s)
+        raw = await asyncio.wait_for(
+            llm.complete(prompt, model=model, temperature=0), timeout=wait_s
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning("问题理解调用失败，退回规则路由：%s", exc)
         return None

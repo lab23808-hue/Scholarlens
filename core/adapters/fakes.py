@@ -232,7 +232,12 @@ class FakeLLM:
         self.calls: list[str] = []
 
     async def complete(
-        self, prompt: str, *, model: str | None = None, system: str | None = None
+        self,
+        prompt: str,
+        *,
+        model: str | None = None,
+        system: str | None = None,
+        temperature: float | None = None,
     ) -> str:
         self.calls.append(prompt)
         return self._responses.pop(0) if self._responses else ""

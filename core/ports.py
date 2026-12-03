@@ -101,7 +101,12 @@ class LLMClient(Protocol):
     """LLM 网关（LiteLLM）。失败 fallback 由 adapter 内部处理。"""
 
     async def complete(
-        self, prompt: str, *, model: str | None = None, system: str | None = None
+        self,
+        prompt: str,
+        *,
+        model: str | None = None,
+        system: str | None = None,
+        temperature: float | None = None,
     ) -> str: ...
 
     def stream(

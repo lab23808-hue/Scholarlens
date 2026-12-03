@@ -82,11 +82,22 @@ class CachedLLM:
         self._cache: dict[str, str] = load_cache(path)
 
     async def complete(
-        self, prompt: str, *, model: str | None = None, system: str | None = None
+        self,
+        prompt: str,
+        *,
+        model: str | None = None,
+        system: str | None = None,
+        temperature: float | None = None,
     ) -> str:
-        k = _key(model or "", system or "", prompt)
+        # 不传 temperature 时键与旧缓存一致
+        parts = [model or "", system or "", prompt]
+        if temperature is not None:
+            parts.append(f"t={temperature}")
+        k = _key(*parts)
         if k not in self._cache:
-            self._cache[k] = await self._inner.complete(prompt, model=model, system=system)
+            self._cache[k] = await self._inner.complete(
+                prompt, model=model, system=system, temperature=temperature
+            )
             save_cache(self._path, self._cache)
         return self._cache[k]
 

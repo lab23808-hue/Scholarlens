@@ -89,17 +89,25 @@ class LiteLLMClient:
         return msgs
 
     async def complete(
-        self, prompt: str, *, model: str | None = None, system: str | None = None
+        self,
+        prompt: str,
+        *,
+        model: str | None = None,
+        system: str | None = None,
+        temperature: float | None = None,
     ) -> str:
         import litellm
 
         concrete = model or self._default
+        extra = self._extra()
+        if temperature is not None:
+            extra["temperature"] = temperature
         with obs.generation(obs._context().feature or "complete", concrete, prompt) as sink:
             resp = await litellm.acompletion(
                 model=self._model(model),
                 messages=self._messages(prompt, system),
                 fallbacks=self._fallbacks or None,
-                **self._extra(),
+                **extra,
             )
             self._meter(model, resp)
             content = resp.choices[0].message.content or ""
