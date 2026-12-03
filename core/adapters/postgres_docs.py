@@ -15,6 +15,7 @@ from typing import Any
 
 from core.config import settings
 from core.domain import ElementRecord, ParentBlock, ReferenceRecord, label_text
+from core.index.references import norm_title
 from core.index.registry import PaperMeta
 from core.ingest.schema import BBox
 
@@ -305,12 +306,42 @@ class PostgresReferenceStore(_PgStore):
         await self._exec("DELETE FROM paper_references WHERE paper_id=:p", {"p": paper_id})
 
     async def list_by_paper(self, paper_id: str) -> builtins.list[ReferenceRecord]:
-        rows = await self._rows(
+        return await self._refs(
             "SELECT * FROM paper_references WHERE paper_id=:p ORDER BY idx", {"p": paper_id}
         )
+
+    async def cited_by(self, paper_ids: builtins.list[str]) -> builtins.list[ReferenceRecord]:
+        if not paper_ids:
+            return []
+        return await self._refs(
+            "SELECT * FROM paper_references WHERE linked_paper_id = ANY(:ids) "
+            "ORDER BY paper_id, idx",
+            {"ids": paper_ids},
+        )
+
+    async def match_titles(self, text: str, limit: int = 20) -> builtins.list[ReferenceRecord]:
+        """问题里的工作名（如 Transformer-XL）按词相似度匹配规范化标题。
+
+        只留得分最高的那一档（与最高分差 ≤ 0.05，且最高分 ≥ 0.6）：短名字里的常见词
+        （transformer）会让大量标题拿到 0.7–0.8，不能按固定阈值放进来。
+        """
+        q = norm_title(text)
+        if not q:
+            return []
+        return await self._refs(
+            "SELECT * FROM ("
+            "  SELECT *, word_similarity(:q, title_norm) AS s,"
+            "         max(word_similarity(:q, title_norm)) OVER () AS best"
+            "  FROM paper_references"
+            "  WHERE title_norm <> '' AND word_similarity(:q, title_norm) >= 0.6"
+            ") t WHERE s >= best - 0.05 ORDER BY s DESC, paper_id, idx LIMIT :n",
+            {"q": q, "n": limit},
+        )
+
+    async def _refs(self, sql: str, params: dict[str, Any]) -> builtins.list[ReferenceRecord]:
         out = []
-        for r in rows:
-            d = dict(r)
+        for r in await self._rows(sql, params):
+            d = {k: v for k, v in dict(r).items() if k not in ("s", "best")}
             d["authors"] = _load(d["authors"])
             out.append(ReferenceRecord(**d))
         return out

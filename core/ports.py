@@ -14,7 +14,15 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel
 
-from core.domain import Chunk, ElementRecord, Evidence, ParentBlock, Query, ReferenceRecord
+from core.domain import (
+    Chunk,
+    ElementRecord,
+    Evidence,
+    NumericSlots,
+    ParentBlock,
+    Query,
+    ReferenceRecord,
+)
 from core.ingest.schema import PaperIR, ResultRow
 
 
@@ -150,6 +158,12 @@ class TableStore(Protocol):
         """数值类问题路由到这里做结构化查询。"""
         ...
 
+    async def search(
+        self, slots: NumericSlots, paper_ids: list[str] | None, limit: int = 20
+    ) -> list[tuple[ResultRow, float]]:
+        """按槽位模糊匹配数值行（方法 / 数据集 / 指标相似度之和 + 条件命中加分），分高在前。"""
+        ...
+
 
 @runtime_checkable
 class BlobStore(Protocol):
@@ -199,3 +213,11 @@ class ReferenceStore(Protocol):
     async def delete_by_paper(self, paper_id: str) -> None: ...
 
     async def list_by_paper(self, paper_id: str) -> list[ReferenceRecord]: ...
+
+    async def cited_by(self, paper_ids: list[str]) -> list[ReferenceRecord]:
+        """库内哪些参考文献条目链接到这些论文（即谁引用了它们）。"""
+        ...
+
+    async def match_titles(self, text: str, limit: int = 20) -> list[ReferenceRecord]:
+        """按标题相似度找参考文献条目（库外工作用），相似度高在前。"""
+        ...

@@ -83,7 +83,8 @@ def test_load_candidates_dedupes_and_splits_refs(tmp_path):
     f = tmp_path / "c.jsonl"
     f.write_text(json.dumps(row), encoding="utf-8")
     (ex,) = load_candidates(f)
-    assert ex.gold == {"p:b1": 2}
+    # 第 7 天起参考文献条目可达：换成入库的 ref_id；原始 id 仍记在 unreachable 给旧评测
+    assert ex.gold == {"p:b1": 2, "p:r3": 2}
     assert ex.unreachable == ["p:ref3"]
     assert ex.quotes["p:b1"] == "a"
 

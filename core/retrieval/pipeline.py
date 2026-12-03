@@ -15,6 +15,9 @@
   5. dedupe：覆盖的解析块被更靠前的一条完全包含时去掉（文本包含或覆盖更大）
   6. paper_quota：多论文题按论文轮流取（已用子查询时不再做）
   7. label_lookup：点名的编号从元素表直取，排在最前，不参与排序
+  7b. 第 7 天：citation_graph 引用题查参考文献表（条目 + 引用段落，citations.py）；
+      numeric_rows 数值题按槽位查数值行 + 整表；两者排在编号直取之后、检索命中之前。
+      citation_expand（模式 B，默认关）在 5 之前把引用图邻居论文的检索结果轮流合并进来
   8. 预取扩展：父块（parent，parent_by_kind 时只用于方法、对比题）、图表附件、提及正文
 
 `pack(result, budget, config)` 是纯函数：按排序把切块放进 token 预算，放不下的跳过；
@@ -29,17 +32,21 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from core.domain import ElementRecord, Evidence, ParentBlock
-from core.ingest.schema import Provenance
+from core.domain import CiteSpec, ElementRecord, Evidence, NumericSlots, ParentBlock
+from core.ingest.schema import Provenance, ResultRow
 from core.ports import (
     ChunkFetcher,
     ElementStore,
     Embedder,
+    GraphStore,
     LLMClient,
     ParentStore,
+    ReferenceStore,
     Reranker,
+    TableStore,
     VectorStore,
 )
+from core.retrieval.citations import CitationSearch
 from core.retrieval.hybrid import rrf_fuse
 from core.retrieval.signals import RouteResult, route
 from core.retrieval.understand import SubQuery, Understanding, understand
@@ -74,6 +81,10 @@ class PipelineConfig:
     sub_queries: bool = False  # 用问题理解拆出的子查询分别检索，轮流合并
     parent_by_kind: bool = False  # 父块替换只用于方法、对比题（需同时打开 parent）
     attach_limit: bool = False  # 附件只在有数值/图表/编号信号时挂，每题最多 attach_max 个
+    # 第 7 天（12-03）
+    citation_graph: bool = False  # 引用题直接查参考文献表（条目 + 引用段落），排在最前
+    numeric_rows: bool = False  # 数值题按槽位查数值行（pg_trgm），带整张表
+    citation_expand: bool = False  # 模式 B：未点名论文的引用/综述题沿引用图扩展 1 跳再检索
     recall_limit: int = 100
     fuse_top: int = 50
     sub_top: int = 30  # 每个子查询重排的候选数
@@ -82,6 +93,11 @@ class PipelineConfig:
     attach_max: int = 3
     prefetch_top: int = 40  # 只给排序前 N 条预取扩展（预算内放不了更多）
     max_mention_chunks: int = 2
+    max_refs: int = 15  # 引用题最多放多少条参考文献条目
+    cite_contexts: int = 1  # 每篇引用者带几段引用它的正文
+    max_rows: int = 5  # 数值行最多几行
+    max_row_tables: int = 3  # 数值行所在的表最多带几张
+    expand_seeds: int = 3  # 模式 B：取重排前几条所在的论文作种子
     translate_model: str | None = None
     understand_model: str | None = None
 
@@ -97,9 +113,15 @@ class PipelineConfig:
         return cls(**{**flags, **kw})
 
     @classmethod
-    def final(cls, **kw: Any) -> PipelineConfig:
-        """第 6 天续方案：第 6 天开关全开 + 新开关全开（父块只用于方法、对比题）。"""
+    def day6b(cls, **kw: Any) -> PipelineConfig:
+        """第 6 天续方案：第 6 天开关全开 + 第 6 天续开关全开（父块只用于方法、对比题）。"""
         flags = {f: True for f in (*SWITCHES, *NEW_SWITCHES)}
+        return cls(**{**flags, **kw})
+
+    @classmethod
+    def final(cls, **kw: Any) -> PipelineConfig:
+        """当前方案（第 7 天）：第 6 天续方案 + 引用检索 + 数值行；模式 B 默认关。"""
+        flags = {f: True for f in (*SWITCHES, *NEW_SWITCHES, *DAY7_SWITCHES)}
         return cls(**{**flags, **kw})
 
 
@@ -122,6 +144,7 @@ NEW_SWITCHES = (
     "parent_by_kind",
     "attach_limit",
 )
+DAY7_SWITCHES = ("citation_graph", "numeric_rows")  # citation_expand 不在默认方案里
 LARGE_KINDS = ("method", "comparison", "survey")  # 证据预算放宽的题型
 PARENT_KINDS = ("method", "comparison")  # 父块替换的题型
 
@@ -304,6 +327,37 @@ def element_evidence(rec: ElementRecord, role: str) -> Evidence:
     )
 
 
+def _num(v: float) -> str:
+    return str(int(v)) if float(v).is_integer() else f"{v}"
+
+
+def row_evidence(
+    row: ResultRow, i: int, score: float, label: str | None, short: dict[str, str]
+) -> Evidence:
+    """数值行 → 证据：`[Table 2 · LongLoRA] method=LoRA, dataset=PG19, …, rank=8 → 11.44`。"""
+    src = row.source
+    pid = src.paper_id if src else "unknown"
+    bid = src.block_id if src else "unknown"
+    fields = [f"method={row.method}", f"dataset={row.dataset}", f"metric={row.metric}"]
+    fields += [f"{k}={v}" for k, v in row.conditions.items()]
+    text = (
+        f"[{label or 'Table'} · {short.get(pid, pid)}] "
+        + ", ".join(x for x in fields if not x.endswith("="))
+        + f" → {_num(row.value)}"
+    )
+    return Evidence(
+        id=f"{bid}:row{i}",
+        text=text,
+        score=score,
+        provenance=Provenance(paper_id=pid, block_id=bid, block_ids=[bid]),
+        level=3,
+        kind="row",
+        label=label,
+        tokens=estimate_tokens(text),
+        role="row",
+    )
+
+
 def parent_evidence(p: ParentBlock) -> Evidence:
     return Evidence(
         id=p.id,
@@ -339,6 +393,9 @@ class RetrievalPipeline:
         chunk_fetcher: ChunkFetcher | None = None,
         chunker: str = "v2",
         paper_aliases: dict[str, list[str]] | None = None,
+        reference_store: ReferenceStore | None = None,
+        table_store: TableStore | None = None,
+        graph_store: GraphStore | None = None,
     ) -> None:
         self.cfg = config or PipelineConfig()
         self._embedder = embedder
@@ -350,9 +407,23 @@ class RetrievalPipeline:
         self._fetcher = chunk_fetcher
         self._chunker = chunker
         self._aliases = paper_aliases or {}
+        self._tables = table_store
+        self._graph = graph_store
         # 问题理解用：提示词里列简称（每篇第一个名字），解析时简称和别名都能映射回 paper_id
         self._shorts = [names[0] for names in self._aliases.values() if names]
         self._name_to_id = {n: pid for pid, names in self._aliases.items() for n in names}
+        self._short_of = {pid: names[0] for pid, names in self._aliases.items() if names}
+        self._citations = (
+            CitationSearch(
+                reference_store,
+                vector_store,
+                self._short_of,
+                max_refs=self.cfg.max_refs,
+                contexts_per_paper=self.cfg.cite_contexts,
+            )
+            if reference_store is not None
+            else None
+        )
 
     async def _translate(self, text: str) -> str | None:
         if self._llm is None:
@@ -404,7 +475,9 @@ class RetrievalPipeline:
         levels = self._levels(r, kind if u else None, papers)
         if levels is not None:
             base_filters["levels"] = levels
-        scoped = cfg.paper_scope and bool(papers) and kind != "survey"
+        cite_mode = cfg.citation_graph and kind == "citation"
+        # 引用题不限定在点名论文内：「谁引用了 RoFormer」的证据在别的论文里
+        scoped = cfg.paper_scope and bool(papers) and kind != "survey" and not cite_mode
         if scoped:
             base_filters["paper_ids"] = papers
         limit = cfg.recall_limit
@@ -432,6 +505,13 @@ class RetrievalPipeline:
         if subs:
             sub_ranked = await self._run_subs(subs, vecs, base_filters, scoped)
             ranked = round_robin([ranked, *sub_ranked.values()])
+        expand_trace: dict[str, Any] = {}
+        if cfg.citation_expand and not papers and (s.citation or kind in ("citation", "survey")):
+            extra, expand_trace = await self._expand(
+                ranked, vecs[search_q[0]][0], rerank_q, base_filters
+            )
+            if extra:
+                ranked = round_robin([ranked, extra])
         if cfg.dedupe:
             ranked = dedupe(ranked)
         if cfg.paper_quota and not subs:
@@ -447,6 +527,35 @@ class RetrievalPipeline:
             ids = {e.id for e in labels}
             ranked = labels + [e for e in ranked if e.id not in ids]
 
+        # 第 7 天：引用条目 / 引用段落、数值行 / 所在表格，排在编号直取之后、检索命中之前
+        front: list[Evidence] = []
+        cite_trace: dict[str, Any] = {}
+        if cite_mode and self._citations is not None:
+            specs = self._cite_specs(u, papers)
+            if specs:
+                qvec = vecs[search_q[0]][0]
+                refs: list[Evidence] = []
+                citing: list[Evidence] = []
+                traces = []
+                for spec in specs:
+                    hits = await self._citations.run(spec, qvec, base_filters)
+                    refs += hits.references
+                    citing += hits.citing
+                    traces.append(hits.trace)
+                front += refs + citing
+                cite_trace = traces[0] if len(traces) == 1 else {"runs": traces}
+            else:
+                cite_trace = {"skipped": "work_not_found"}
+        row_trace: dict[str, Any] = {}
+        if cfg.numeric_rows and kind == "numeric" and self._tables is not None:
+            rows, row_trace = await self._numeric_rows(u.slots if u else None, papers)
+            front += rows
+        if front:
+            seen = {e.id for e in labels}
+            front = [e for e in dict((e.id, e) for e in front).values() if e.id not in seen]
+            fids = {e.id for e in front}
+            ranked = labels + front + [e for e in ranked[len(labels) :] if e.id not in fids]
+
         res = RetrievalResult(
             route=r,
             queries=queries,
@@ -460,6 +569,9 @@ class RetrievalPipeline:
                 "papers": papers,
                 "scoped": scoped,
                 "sub_queries": [q.query for q in subs],
+                "citation": cite_trace,
+                "rows": row_trace,
+                "expand": expand_trace,
             },
             paths=paths,
             reranked=reranked,
@@ -495,6 +607,72 @@ class RetrievalPipeline:
 
         lists = await asyncio.gather(*(one(q) for q in subs))
         return {q.query: lst for q, lst in zip(subs, lists, strict=True)}
+
+    @staticmethod
+    def _cite_specs(u: Understanding | None, papers: list[str]) -> list[CiteSpec]:
+        """问题理解给了「谁引用谁」就用它；否则按点名论文退回规则：
+        1 篇两个方向都查，≥ 2 篇查前两篇之间的关系。"""
+        if u and u.cite and (u.cite.source or u.cite.target or u.cite.work):
+            return [u.cite]
+        if len(papers) >= 2:
+            return [CiteSpec(source=papers[0], target=papers[1])]
+        if papers:
+            return [CiteSpec(target=papers[0]), CiteSpec(source=papers[0])]
+        return []
+
+    async def _numeric_rows(
+        self, slots: NumericSlots | None, papers: list[str]
+    ) -> tuple[list[Evidence], dict[str, Any]]:
+        """槽位查数值行：前 max_rows 行 + 命中最多的 max_row_tables 张表（整表）。"""
+        assert self._tables is not None
+        if slots is None or slots.empty():
+            return [], {"skipped": "no_slots"}
+        hits = await self._tables.search(slots, papers or None, 20)
+        rows = hits[: self.cfg.max_rows]
+        if not rows:
+            return [], {"skipped": "no_rows", "slots": slots.model_dump()}
+        bids = [row.source.block_id for row, _ in rows if row.source]
+        recs: dict[str, ElementRecord] = {}
+        if self._elements is not None:
+            got = await self._elements.get(list(dict.fromkeys(bids)), chunker=self._chunker)
+            recs = {x.block_id: x for x in got}
+        evs: list[Evidence] = []
+        for i, (row, score) in enumerate(rows):
+            bid = row.source.block_id if row.source else ""
+            rec = recs.get(bid)
+            evs.append(row_evidence(row, i, score, rec.label if rec else None, self._short_of))
+        counts: dict[str, int] = {}
+        for b in bids:
+            counts[b] = counts.get(b, 0) + 1
+        top_tables = sorted(counts, key=lambda b: -counts[b])[: self.cfg.max_row_tables]
+        tables = [element_evidence(recs[b], "row_table") for b in top_tables if b in recs]
+        trace = {
+            "slots": slots.model_dump(),
+            "n_rows": len(evs),
+            "tables": [t.label for t in tables],
+        }
+        return evs + tables, trace
+
+    async def _expand(
+        self,
+        ranked: list[Evidence],
+        qvec: list[float],
+        rerank_q: str,
+        base_filters: dict[str, Any],
+    ) -> tuple[list[Evidence], dict[str, Any]]:
+        """模式 B：重排前几条所在论文作种子，引用图扩展 1 跳，在邻居论文里稠密检索并重排。"""
+        if self._graph is None:
+            return [], {"skipped": "no_graph"}
+        seeds = list(dict.fromkeys(e.provenance.paper_id for e in ranked))[: self.cfg.expand_seeds]
+        if not seeds:
+            return [], {"skipped": "no_seeds"}
+        neighbors = await self._graph.expand(seeds, hops=1)
+        if not neighbors:
+            return [], {"skipped": "no_neighbors", "seeds": seeds}
+        f = {**base_filters, "paper_ids": neighbors}
+        cands = await self._vs.search_dense(qvec, f, self.cfg.sub_top)
+        out = await self._reranker.rerank(rerank_q, cands, self.cfg.sub_top) if cands else []
+        return out, {"seeds": seeds, "neighbors": neighbors, "n": len(out)}
 
     async def _lookup_labels(
         self, text: str, r: RouteResult, filters: dict[str, Any], papers: list[str]

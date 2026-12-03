@@ -121,6 +121,27 @@ class ReferenceRecord(BaseModel):
     n_contexts: int = 0  # 正文里被引用了几处（按正文块计）
 
 
+class CiteSpec(BaseModel):
+    """引用题要查的关系：source 引用了 target。source / target 是库内 paper_id；
+    work 是问题里点名、但不在库内的工作名称（按参考文献标题匹配）。"""
+
+    source: str | None = None
+    target: str | None = None
+    work: str | None = None
+
+
+class NumericSlots(BaseModel):
+    """数值题的槽位，每项可空；conditions 如 {"rank": "8", "context_length": "32768"}。"""
+
+    method: str = ""
+    dataset: str = ""
+    metric: str = ""
+    conditions: dict[str, str] = Field(default_factory=dict)
+
+    def empty(self) -> bool:
+        return not (self.method or self.dataset or self.metric)
+
+
 class ChunkSet(BaseModel):
     """一篇论文的切分结果：可检索的块、父块、元素表。"""
 
@@ -167,7 +188,8 @@ class Evidence(BaseModel):
     elements: list[str] = Field(default_factory=list)
     tokens: int = 0
     # 在上下文里的角色：hit 检索命中 / label 编号直取 / parent 父块 /
-    # attachment 图表附件 / mention 提及该图表的正文
+    # attachment 图表附件 / mention 提及该图表的正文 /
+    # reference 参考文献条目 / citing 正文里引用它的那段话 / row 数值行
     role: str = "hit"
 
     model_config = {"frozen": False}

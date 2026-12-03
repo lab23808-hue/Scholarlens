@@ -79,7 +79,8 @@ def configs() -> dict[str, PipelineConfig]:
     return {
         "day6_base": PipelineConfig(**kw),
         "day6_best": PipelineConfig.day6_best(**kw),
-        "new": PipelineConfig.final(**kw),
+        "day6b": PipelineConfig.day6b(**kw),  # 第 6 天续方案（不含第 7 天的引用检索、数值行）
+        "new": PipelineConfig.final(**kw),  # 当前方案（第 7 天）
     }
 
 
@@ -266,6 +267,11 @@ async def main_async(names: list[str], qids: list[str] | None, concurrency: int)
     llm = CachedLLM(base_llm, CACHE / "e2e_llm.json")
     verifier = CitationVerifier(LLMJudgeNLI(llm, model=JUDGE_MODEL), llm)  # type: ignore[arg-type]
     parents, elements = await load_pg_stores()
+    from core.adapters.neo4j_graph import Neo4jGraphStore
+    from core.adapters.postgres_docs import PostgresReferenceStore
+    from core.adapters.postgres_tables import PostgresTableStore
+
+    refs, tables, graph = PostgresReferenceStore(), PostgresTableStore(), Neo4jGraphStore()
     vs = QdrantVectorStore(collection=collection_name("v2"))
     coverage = load_coverage("v2")
     embedder = CachedEmbedder(SiliconFlowEmbedder(), CACHE / "embed.json")
@@ -283,6 +289,9 @@ async def main_async(names: list[str], qids: list[str] | None, concurrency: int)
             chunk_fetcher=vs,
             chunker="v2",
             paper_aliases=ALIASES,
+            reference_store=refs,
+            table_store=tables,
+            graph_store=graph,
         )
         for n in names
     }

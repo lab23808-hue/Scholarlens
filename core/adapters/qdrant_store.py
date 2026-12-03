@@ -153,6 +153,10 @@ class QdrantVectorStore:
             conditions.append(
                 models.FieldCondition(key="kind", match=models.MatchAny(any=filters["kinds"]))
             )
+        if "cites" in filters:  # 正文里引用了这些参考文献条目的切块
+            conditions.append(
+                models.FieldCondition(key="cites", match=models.MatchAny(any=filters["cites"]))
+            )
         if "collection" in filters:
             conditions.append(
                 models.FieldCondition(

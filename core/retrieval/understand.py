@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from core.domain import CiteSpec, NumericSlots
 from core.ports import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,10 @@ Return ONLY a JSON object:
 {{"kind": one of ["fact","numeric","location","method","comparison","survey","citation"],
  "english_query": "the question as an English search query; keep names and acronyms as is",
  "papers": ["short names from the list that the question explicitly refers to"],
- "sub_queries": [{{"query": "English search query", "paper": "short name or null"}}]}}
+ "sub_queries": [{{"query": "English search query", "paper": "short name or null"}}],
+ "cite": {{"source": "short name or null", "target": "short name or null", \
+"work": "cited work not in the list, or null"}},
+ "slots": {{"method": "", "dataset": "", "metric": "", "conditions": {{"setting": "value"}}}}}}
 
 kind (decide by what the ANSWER needs, not by question words like "how"/"why"):
 - fact: one specific point (a setting, choice, procedure, definition, formula, \
@@ -58,6 +62,13 @@ sub_queries: only for method/comparison/survey, at most {max_sub}, each covering
 - method: one per step of the mechanism (phenomenon, cause, consequence, solution);
 - survey: one per relevant paper or approach.
 Leave [] for other kinds. Write sub-queries as statements likely to appear in the paper text.
+cite: only for citation, meaning "source cites target"; e.g. "which papers cite X" -> target X; \
+"what does A cite" -> source A; "does A cite B" / "relation between A and B" -> \
+source A, target B. \
+A cited work that is not in the list goes to work (its title or common name). null for other kinds.
+slots: only for numeric, in English as written in paper tables (e.g. "perplexity", "PG19"); \
+conditions are settings the number depends on (e.g. {{"rank": "8", "context_length": "32768"}}). \
+Use empty strings / {{}} for other kinds.
 
 Question: {question}"""
 
@@ -74,6 +85,8 @@ class Understanding:
     english_query: str
     papers: list[str] = field(default_factory=list)  # paper_id
     sub_queries: list[SubQuery] = field(default_factory=list)
+    cite: CiteSpec | None = None  # 引用题：谁引用谁
+    slots: NumericSlots | None = None  # 数值题：方法 / 数据集 / 指标 / 条件
     raw: str = ""
 
 
@@ -109,11 +122,35 @@ def parse_understanding(raw: str, name_to_id: dict[str, str]) -> Understanding |
             subs.append(SubQuery(str(item["query"]).strip(), pid(item.get("paper"))))
     if kind not in ("method", "comparison", "survey"):
         subs = []
+    cite: CiteSpec | None = None
+    c = data.get("cite")
+    if kind == "citation" and isinstance(c, dict):
+        work = str(c.get("work") or "").strip()
+        cite = CiteSpec(
+            source=pid(c.get("source")),
+            target=pid(c.get("target")),
+            work=work if work.lower() not in ("", "null", "none") else None,
+        )
+        # 工作名其实是库内论文的名字：当作 target
+        if cite.work and pid(cite.work) and not cite.target:
+            cite.target, cite.work = pid(cite.work), None
+    slots: NumericSlots | None = None
+    sl = data.get("slots")
+    if kind == "numeric" and isinstance(sl, dict):
+        conds = sl.get("conditions") if isinstance(sl.get("conditions"), dict) else {}
+        slots = NumericSlots(
+            method=str(sl.get("method") or "").strip(),
+            dataset=str(sl.get("dataset") or "").strip(),
+            metric=str(sl.get("metric") or "").strip(),
+            conditions={str(k): str(v) for k, v in (conds or {}).items() if str(v).strip()},
+        )
     return Understanding(
         kind=kind,  # type: ignore[arg-type]
         english_query=query,
         papers=list(dict.fromkeys(papers)),
         sub_queries=subs,
+        cite=cite,
+        slots=slots,
         raw=raw,
     )
 

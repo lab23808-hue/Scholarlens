@@ -24,8 +24,9 @@ class EvalExample:
 class RetrievalExample:
     """检索评测用的一道题（来自出题脚本的 candidates.jsonl）。
 
-    gold 是标准证据解析块 → grade；`:refN` 参考文献条目不进切块，单独放 unreachable，
-    由第 7 天的引用图路径负责。
+    gold 是标准证据解析块 → grade。`:refN` 参考文献条目不进切块，第 7 天起由引用检索取回：
+    换成入库的 ref_id（`:rN`）放进 gold；原始 id 仍记在 unreachable，供不含引用检索的
+    旧评测（第 5 天）说明哪些证据它不可能取到。
     """
 
     qid: str
@@ -38,6 +39,12 @@ class RetrievalExample:
     quotes: dict[str, str] = field(default_factory=dict)
     gold_answer: str = ""
     key_points: list[str] = field(default_factory=list)
+
+
+def ref_block_id(bid: str) -> str:
+    """出题时的参考文献编号 `<paper>:ref36` → 入库的 ref_id `<paper>:r36`（同一个序号）。"""
+    paper, _, tail = bid.rpartition(":ref")
+    return f"{paper}:r{tail}"
 
 
 def load_candidates(path: str | Path, *, keep_excluded: bool = False) -> list[RetrievalExample]:
@@ -61,9 +68,10 @@ def load_candidates(path: str | Path, *, keep_excluded: bool = False) -> list[Re
                 continue
             quotes.setdefault(bid, ev.get("quote") or "")
             if ":ref" in bid:
+                # 参考文献条目：第 7 天起由引用检索取回，证据 id 是入库时的 ref_id（<paper>:rN）
                 if bid not in unreachable:
                     unreachable.append(bid)
-                continue
+                bid = ref_block_id(bid)
             gold[bid] = max(gold.get(bid, 0), int(ev.get("grade", 1)))
         out.append(
             RetrievalExample(

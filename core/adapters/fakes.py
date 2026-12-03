@@ -19,6 +19,7 @@ from core.domain import (
     Chunk,
     ElementRecord,
     Evidence,
+    NumericSlots,
     ParentBlock,
     Query,
     ReferenceRecord,
@@ -64,7 +65,7 @@ def _sparse_dot(a: dict[int, float], b: dict[int, float]) -> float:
 
 
 def _match_filters(chunk: Chunk, filters: dict[str, Any]) -> bool:
-    """fake 支持 paper_id / paper_ids / collection / levels / kinds 过滤键。"""
+    """fake 支持 paper_id / paper_ids / collection / levels / kinds / cites 过滤键。"""
     if "paper_id" in filters and chunk.paper_id != filters["paper_id"]:
         return False
     if "paper_ids" in filters and chunk.paper_id not in filters["paper_ids"]:
@@ -74,6 +75,8 @@ def _match_filters(chunk: Chunk, filters: dict[str, Any]) -> bool:
     if "levels" in filters and int(chunk.level) not in filters["levels"]:
         return False
     if "kinds" in filters and chunk.kind not in filters["kinds"]:
+        return False
+    if "cites" in filters and not set(chunk.cites) & set(filters["cites"]):
         return False
     return True
 
@@ -309,6 +312,30 @@ class FakeTableStore:
                 )
         return hits
 
+    async def search(
+        self, slots: NumericSlots, paper_ids: list[str] | None, limit: int = 20
+    ) -> list[tuple[ResultRow, float]]:
+        """fake：每个非空槽位与对应字段有共同词得 1 分，条件值命中各加 0.5。"""
+        if slots.empty():
+            return []
+        out: list[tuple[ResultRow, float]] = []
+        for r in self.rows:
+            if paper_ids and (r.source.paper_id if r.source else None) not in paper_ids:
+                continue
+            score = sum(
+                1.0
+                for col in ("method", "dataset", "metric")
+                if getattr(slots, col)
+                and set(_tokens(getattr(slots, col))) & set(_tokens(getattr(r, col)))
+            )
+            if not score:
+                continue
+            vals = {v.lower() for v in r.conditions.values()}
+            score += 0.5 * sum(1 for v in slots.conditions.values() if v.lower() in vals)
+            out.append((r, score))
+        out.sort(key=lambda x: x[1], reverse=True)
+        return out[:limit]
+
 
 class FakeBlobStore:
     def __init__(self) -> None:
@@ -393,3 +420,15 @@ class FakeReferenceStore:
         return sorted(
             (r for r in self.items.values() if r.paper_id == paper_id), key=lambda r: r.idx
         )
+
+    async def cited_by(self, paper_ids: list[str]) -> list[ReferenceRecord]:
+        return sorted(
+            (r for r in self.items.values() if r.linked_paper_id in paper_ids),
+            key=lambda r: (r.paper_id, r.idx),
+        )
+
+    async def match_titles(self, text: str, limit: int = 20) -> list[ReferenceRecord]:
+        """fake：问题工作名的词全部出现在标题里才算。"""
+        words = set(_tokens(text))
+        hits = [r for r in self.items.values() if words and words <= set(_tokens(r.title))]
+        return sorted(hits, key=lambda r: (r.paper_id, r.idx))[:limit]

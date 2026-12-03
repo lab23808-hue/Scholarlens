@@ -10,7 +10,8 @@ import json
 from typing import Any
 
 from core.config import settings
-from core.domain import Evidence, Query
+from core.domain import Evidence, NumericSlots, Query
+from core.index.table_extractor import normalize_method
 from core.ingest.schema import Provenance, ResultRow
 
 _DDL = """
@@ -26,7 +27,37 @@ CREATE TABLE IF NOT EXISTS result_rows (
 ALTER TABLE result_rows ADD COLUMN IF NOT EXISTS element_id TEXT;
 ALTER TABLE result_rows ADD COLUMN IF NOT EXISTS conditions JSONB NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS result_rows_paper ON result_rows (paper_id);
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX IF NOT EXISTS result_rows_method_trgm
+    ON result_rows USING gin (lower(method) gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS result_rows_dataset_trgm
+    ON result_rows USING gin (lower(dataset) gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS result_rows_metric_trgm
+    ON result_rows USING gin (lower(metric) gin_trgm_ops);
 """
+
+# 每个非空槽位平均相似度低于它的行不要
+SLOT_MIN = 0.35
+METHOD_MIN = 0.5
+COND_BONUS = 0.5
+
+
+def _norm(s: str) -> str:
+    return " ".join(s.lower().replace(",", "").split())
+
+
+def _sim_sql(col: str, param: str) -> str:
+    # 两个方向的词相似度取大：槽位短（"lora"）、列长（"llama 2 yarn"）或反过来都能匹配
+    return (
+        f"GREATEST(similarity(lower({col}), :{param}), word_similarity(:{param}, lower({col})), "
+        f"word_similarity(lower({col}), :{param}))"
+    )
+
+
+def condition_bonus(conditions: dict[str, str], wanted: dict[str, str]) -> float:
+    """问题里的条件值（如 8、32768、128k）出现在行的条件值里，每个加 COND_BONUS。"""
+    values = {_norm(v) for v in conditions.values()}
+    return COND_BONUS * sum(1 for v in wanted.values() if v and _norm(v) in values)
 
 
 class PostgresTableStore:
@@ -115,3 +146,52 @@ class PostgresTableStore:
                 )
             )
         return out
+
+    async def search(
+        self, slots: NumericSlots, paper_ids: list[str] | None, limit: int = 20
+    ) -> list[tuple[ResultRow, float]]:
+        """槽位相似度之和打分，取前 100 行，再按条件命中加分后取前 limit 行。"""
+        from sqlalchemy import text
+
+        parts: list[str] = []
+        params: dict[str, Any] = {}
+        for col in ("method", "dataset", "metric"):
+            v = getattr(slots, col)
+            if v:
+                params[col] = _norm(normalize_method(v) if col == "method" else v)
+                parts.append(_sim_sql(col, col))
+        if not parts:
+            return []
+        score = " + ".join(parts)
+        where = f"({score}) >= :min"
+        params["min"] = SLOT_MIN * len(parts)
+        if "method" in params:  # 给了方法名就必须对得上，否则数据集、指标相近的别家结果会混进来
+            where += f" AND {_sim_sql('method', 'method')} >= :mmin"
+            params["mmin"] = METHOD_MIN
+        if paper_ids:
+            where += " AND paper_id = ANY(:pids)"
+            params["pids"] = paper_ids
+        sql = (
+            "SELECT method,dataset,metric,value,paper_id,block_id,conditions, "
+            f"({score}) AS score FROM result_rows WHERE {where} ORDER BY score DESC LIMIT 100"
+        )
+        async with self._ensure().connect() as conn:
+            rows = (await conn.execute(text(sql), params)).fetchall()
+        out: list[tuple[ResultRow, float]] = []
+        for r in rows:
+            cond = r.conditions if isinstance(r.conditions, dict) else json.loads(r.conditions)
+            row = ResultRow(
+                method=r.method,
+                dataset=r.dataset,
+                metric=r.metric,
+                value=r.value,
+                conditions={str(k): str(v) for k, v in cond.items()},
+                source=Provenance(
+                    paper_id=r.paper_id or "unknown",
+                    block_id=r.block_id or "unknown",
+                    block_ids=[r.block_id] if r.block_id else [],
+                ),
+            )
+            out.append((row, float(r.score) + condition_bonus(row.conditions, slots.conditions)))
+        out.sort(key=lambda x: x[1], reverse=True)
+        return out[:limit]
