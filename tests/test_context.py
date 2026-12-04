@@ -107,17 +107,17 @@ def test_merge_same_block_coverage():
 
 
 def test_budget_is_min_of_kind_and_cap_formula():
-    r = result([ev("a")], kind="fact")  # 题型预算 3500
-    pack = assemble(r, "q", PipelineConfig.final(), count=count, cap=6000, reserve=1000)
-    assert pack.kind_budget == 3500
-    assert pack.budget == min(3500, pack.cap_budget)
-    big = result([ev("a")], kind="survey")  # 题型预算 5000
-    pack = assemble(big, "q", PipelineConfig.final(), count=count, cap=6000, reserve=1000)
-    assert pack.budget == min(5000, pack.cap_budget)
+    r = result([ev("a")], kind="fact")  # 题型预算 5500
+    pack = assemble(r, "q", PipelineConfig.final(), count=count, cap=10000, reserve=1000)
+    assert pack.kind_budget == 5500
+    assert pack.budget == min(5500, pack.cap_budget)
+    big = result([ev("a")], kind="survey")  # 题型预算 8000
+    pack = assemble(big, "q", PipelineConfig.final(), count=count, cap=10000, reserve=1000)
+    assert pack.budget == min(8000, pack.cap_budget)
 
 
 def test_over_budget_drops_whole_evidence():
-    long_text = "x" * 20000  # 5000 token，超过 5000 档的预算
+    long_text = "x" * 40000  # 10000 token，超过 8000 档的预算
     r = result([ev("a", text="short"), ev("b", text=long_text)], kind="survey")
     pack = assemble(r, "q", PipelineConfig.final(), count=count)
     assert len(pack.evidence) == 1

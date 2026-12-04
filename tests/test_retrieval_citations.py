@@ -160,7 +160,7 @@ async def test_pipeline_citation_front_and_not_scoped():
     reply = understanding("citation", papers=["RoFormer"], cite={"target": "RoFormer"})
     pipe = await make_pipe(reply)
     res = await pipe.retrieve("Which papers cite RoFormer?", {"collection": "c"})
-    assert res.kind == "citation" and res.budget == 3500
+    assert res.kind == "citation" and res.budget == 5500
     roles = [e.role for e in res.ranked]
     assert roles[:2] == ["reference", "reference"] and roles[2:4] == ["citing", "citing"]
     assert not res.trace["scoped"]  # 不限定在 RoFormer 里

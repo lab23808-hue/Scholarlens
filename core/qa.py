@@ -29,7 +29,7 @@ from core.retrieval.hybrid import HybridRetriever
 from core.retrieval.pipeline import RetrievalPipeline
 from core.retrieval.router import classify_rule
 from core.retrieval.snapshot import render_snapshot
-from core.text.tokens import estimate_tokens
+from core.text.tokens import generation_tokens
 from core.verify.citation import CitationVerifier
 
 
@@ -77,7 +77,7 @@ class QAService:
         self._model = model or prompt_model()
         self._min_evidence = min_evidence
         self._min_score = min_score
-        self._count = count_tokens or estimate_tokens
+        self._count = count_tokens or generation_tokens
 
     async def _prepare(
         self, question: str, filters: dict[str, Any]

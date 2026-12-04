@@ -39,6 +39,7 @@ from core.retrieval.snapshot import render_snapshot
 from core.verify.citation import CitationVerifier
 from eval import metrics
 from eval.dataset import RetrievalExample, load_candidates
+from eval.final_config import load_final
 from eval.frozen import FrozenUnderstandingLLM
 from eval.library import fetch_aliases
 from eval.retrieval_ablation import CachedLLM, load_pg_stores
@@ -95,6 +96,7 @@ def configs() -> dict[str, PipelineConfig]:
         "day6b": PipelineConfig.day6b(**kw),  # 第 6 天续方案（不含第 7 天的引用检索、数值行）
         "new": PipelineConfig.final(**kw),  # 当前方案（第 7 天）
         "day8": PipelineConfig.day8(**kw),  # 第 8 天：组装 + 新提示词（拒答阈值默认关）
+        "final": load_final(**kw),  # 第 10 天定稿 eval/configs/final.yaml（= day8）
     }
 
 
@@ -142,7 +144,7 @@ async def run_one(
     question = ex.question_zh if lang == "zh" else ex.question_en
     t0 = time.perf_counter()
     res = await pipe.retrieve(question, {"collection": CORPUS_COLLECTION})
-    if name == "day8":  # 第 8 天：阈值 + 新组装 + 新提示词 + 快照
+    if name.split("@")[0] in ("day8", "final"):  # 第 8 天：阈值 + 新组装 + 新提示词 + 快照
         cp = assemble(res, question, pipe.cfg, titles=pipe.short_names)
         budget = cp.budget
         # 召回指标按原始证据（e0… 之前的 id）算；并入的同块切块也算放进去了
@@ -360,6 +362,45 @@ def render(rows: list[dict[str, Any]]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _variant_parts(variant: str) -> tuple[dict[str, Any], dict[str, set[str]]]:
+    """`day8@<变体>`：X0 v1 切分（集合 eval_v1_bgem3），或第 10 天检索消融的变体
+    （`eval.ablation_day10.VARIANTS`，以及重排 qwen3rr / norr）。父块、元素表读本地切分文件。"""
+    from eval import ablation_day10 as ab
+
+    rr: Any = RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json")
+    emb: Any = CachedEmbedder(SiliconFlowEmbedder(), CACHE / "embed.json")
+    if variant == "v1":
+        d, coll = "v1", collection_name("v1")
+    elif variant in ("qwen3rr", "norr"):
+        d, coll = "v2", collection_name("v2")
+        rr = (
+            ab.NoReranker()
+            if variant == "norr"
+            else RecordingReranker(SiliconFlowReranker(model=ab.QWEN_RR), CACHE / "rerank.json")
+        )
+    else:
+        v = ab.VARIANTS[variant]
+        d, coll = v["dir"], ab.collection_of(variant)
+        if d != "v2":
+            rr = RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json", namespace=d)
+        if v["emb"] == ab.QWEN_EMB:
+            qwen = SiliconFlowEmbedder(model=ab.QWEN_EMB, dimensions=ab.QWEN_DIMS)
+            inner = ab.InstructEmbedder(qwen)
+            emb = CachedEmbedder(inner, CACHE / "embed.json")  # type: ignore[arg-type]
+    vs = QdrantVectorStore(collection=coll)
+    parents, elements = ab._local_stores(d)
+    kw = {
+        "embedder": emb,
+        "vector_store": vs,
+        "reranker": rr,
+        "parent_store": parents,
+        "element_store": elements,
+        "chunk_fetcher": vs,
+        "chunker": d,
+    }
+    return kw, load_coverage(d)
+
+
 async def main_async(
     names: list[str],
     qids: list[str] | None,
@@ -389,31 +430,38 @@ async def main_async(
     embedder = CachedEmbedder(SiliconFlowEmbedder(), CACHE / "embed.json")
     reranker = RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json")
     all_cfg = configs()
-    pipes = {
-        n: RetrievalPipeline(
-            embedder=embedder,
-            vector_store=vs,
-            reranker=reranker,
-            config=all_cfg[n],
-            llm=llm,  # type: ignore[arg-type]
-            parent_store=parents,
-            element_store=elements,
-            chunk_fetcher=vs,
-            chunker="v2",
+    covs: dict[str, dict[str, set[str]]] = {}
+    pipes: dict[str, RetrievalPipeline] = {}
+    for n in names:
+        base_name, _, variant = n.partition("@")
+        kw: dict[str, Any] = {
+            "embedder": embedder,
+            "vector_store": vs,
+            "reranker": reranker,
+            "parent_store": parents,
+            "element_store": elements,
+            "chunk_fetcher": vs,
+            "chunker": "v2",
+        }
+        covs[n] = coverage
+        if variant:  # 第 10 天消融候选：换切分 / 集合 / 模型，其余同 base_name
+            kw, covs[n] = _variant_parts(variant)
+        pipes[n] = RetrievalPipeline(
+            config=all_cfg[base_name],
+            llm=llm,
             paper_aliases=ALIASES,
             reference_store=refs,
             table_store=tables,
             graph_store=graph,
+            **kw,
         )
-        for n in names
-    }
     sem = asyncio.Semaphore(concurrency)
     rows: list[dict[str, Any]] = []
 
     async def task(n: str, ex: RetrievalExample, lang: str) -> None:
         async with sem:
             try:
-                r = await run_one(n, pipes[n], ex, lang, llm, verifier, coverage, gen_llm, tokens)
+                r = await run_one(n, pipes[n], ex, lang, llm, verifier, covs[n], gen_llm, tokens)
                 r["run"] = run
             except Exception as exc:  # noqa: BLE001
                 print(f"[失败] {n} {ex.qid} {lang}: {exc}", flush=True)

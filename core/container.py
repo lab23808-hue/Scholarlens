@@ -31,6 +31,7 @@ from core.ports import (
 from core.qa import QAService
 from core.retrieval.hybrid import HybridRetriever
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline
+from core.text.tokens import generation_tokens
 from core.verify.citation import CitationVerifier
 
 
@@ -114,7 +115,8 @@ def build_container(
         graph_store=graph_store,
         paper_aliases=paper_aliases or {},
     )
-    count_tokens = llm.token_counter(strong_model) if hasattr(llm, "token_counter") else None
+    # 上下文预算按校准后的真实 token 计（litellm 不认识 Opus 的分词器，少计约 1/3）
+    count_tokens = generation_tokens
     indexer = Indexer(
         embedder=embedder,
         vector_store=vector_store,

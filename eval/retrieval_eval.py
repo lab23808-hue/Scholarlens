@@ -133,14 +133,16 @@ class CachedEmbedder:
         self._path = path
         self._cache: dict[str, list[float]] = load_cache(path)
         self._sparse = LexicalSparseEncoder()  # 与 SiliconFlowEmbedder 同一个本地编码器，不计费
+        # 缓存键用实际模型（第 10 天换模型消融）；默认模型的键与以前一致
+        self._model = getattr(inner, "_model", settings.embedding_model)
 
     async def embed(self, texts: list[str]) -> list[tuple[list[float], dict[int, float]]]:
-        keys = [_key(settings.embedding_model, t) for t in texts]
+        keys = [_key(self._model, t) for t in texts]
         todo = [t for t, k in zip(texts, keys, strict=True) if k not in self._cache]
         if todo:
             fresh = await self._inner.embed(todo)
             for t, (dense, _) in zip(todo, fresh, strict=True):
-                self._cache[_key(settings.embedding_model, t)] = dense
+                self._cache[_key(self._model, t)] = dense
             save_cache(self._path, self._cache)
         return [(self._cache[k], self._sparse.encode(t)) for t, k in zip(texts, keys, strict=True)]
 
@@ -148,15 +150,18 @@ class CachedEmbedder:
 class RecordingReranker:
     """记下送进重排的候选（即重排前排序），重排结果按（模型, 查询, 候选）缓存。"""
 
-    def __init__(self, inner: SiliconFlowReranker, path: Path) -> None:
+    def __init__(self, inner: SiliconFlowReranker, path: Path, namespace: str = "") -> None:
         self._inner = inner
         self._path = path
         self._cache: dict[str, list[list[float]]] = load_cache(path)
         self.last_candidates: list[Evidence] = []
+        # 键 = 实际模型 + 命名空间（换切分的集合里块 id 相同但内容不同）；默认与以前一致
+        model = getattr(inner, "_model", settings.reranker_model)
+        self._ns = f"{namespace}|{model}" if namespace else model
 
     async def rerank(self, query: str, candidates: list[Evidence], top_k: int) -> list[Evidence]:
         self.last_candidates = [c.model_copy() for c in candidates]
-        k = _key(settings.reranker_model, query, *(c.id for c in candidates), str(top_k))
+        k = _key(self._ns, query, *(c.id for c in candidates), str(top_k))
         if k not in self._cache:
             pos = {id(c): i for i, c in enumerate(candidates)}
             ranked = await self._inner.rerank(query, list(candidates), top_k)

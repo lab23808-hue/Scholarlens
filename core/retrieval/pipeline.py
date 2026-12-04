@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from core.domain import CiteSpec, ElementRecord, Evidence, NumericSlots, ParentBlock
@@ -50,7 +50,7 @@ from core.retrieval.citations import CitationSearch
 from core.retrieval.hybrid import rrf_fuse
 from core.retrieval.signals import RouteResult, route
 from core.retrieval.understand import SubQuery, Understanding, understand
-from core.text.tokens import estimate_tokens
+from core.text.tokens import estimate_tokens, generation_tokens
 
 TRANSLATE_PROMPT = (
     "把下面的问题改写成用于检索英文学术论文的英文查询。要求：英文术语、缩写、模型名、"
@@ -138,6 +138,18 @@ class PipelineConfig:
         """
         return cls.final(**kw)
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PipelineConfig:
+        """从配置文件读出的字典构造（第 10 天 `eval/configs/final.yaml`）。
+
+        core 不读文件；未知字段直接报错，防止配置文件写错字段名后静默用默认值。
+        """
+        names = {f.name for f in fields(cls)}
+        unknown = sorted(set(data) - names)
+        if unknown:
+            raise ValueError(f"PipelineConfig 没有这些字段：{unknown}")
+        return cls(**data)
+
 
 SWITCHES = (
     "translate",
@@ -165,8 +177,12 @@ PARENT_KINDS = ("method", "comparison")  # 父块替换的题型
 STRUCTURED_ROLES = frozenset({"label", "reference", "citing", "row", "row_table"})
 
 
-def budget_for(kind: str, small: int = 3500, large: int = 5000) -> int:
-    """按题型的证据预算（用户 12-02 定）：事实/数值/位置/引用 3500，方法/对比/综述 5000。"""
+def budget_for(kind: str, small: int = 5500, large: int = 8000) -> int:
+    """按题型的证据预算，单位是生成模型的真实 token（generation_tokens）。
+
+    用户 12-02 定 3500 / 5000（估算口径）；第 10 天实测真实 token 约为估算的 1.5 倍，
+    用户 12-04 改为真实口径 5500 / 8000：事实/数值/位置/引用 5500，方法/对比/综述 8000。
+    """
     return large if kind in LARGE_KINDS else small
 
 
@@ -302,7 +318,7 @@ def pack(result: RetrievalResult, budget: int, cfg: PipelineConfig) -> list[Evid
             return False
         if cfg.attach_limit and ev.role == "attachment" and (not strong or n_att >= cfg.attach_max):
             return False
-        t = estimate_tokens(ev.text)
+        t = generation_tokens(ev.text)
         if used + t > budget:
             return False
         out.append(ev)
@@ -319,7 +335,7 @@ def pack(result: RetrievalResult, budget: int, cfg: PipelineConfig) -> list[Evid
             par = result.parents[ev.parent_id]
             if par.id in seen:
                 continue
-            if used + estimate_tokens(par.text) <= budget:
+            if used + generation_tokens(par.text) <= budget:
                 unit = par
         if ev.id in seen or not add(unit):
             continue

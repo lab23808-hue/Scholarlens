@@ -28,11 +28,13 @@ class SiliconFlowEmbedder:
         *,
         base_url: str | None = None,
         model: str | None = None,
+        dimensions: int | None = None,
         transport: Any = None,
     ) -> None:
         self._key = api_key or settings.siliconflow_api_key
         self._base = (base_url or settings.siliconflow_api_base).rstrip("/")
         self._model = model or settings.embedding_model
+        self._dims = dimensions  # Qwen3-Embedding 支持截断维度；bge-m3 不传
         self._transport = transport
         self._sparse = LexicalSparseEncoder()
 
@@ -58,7 +60,11 @@ class SiliconFlowEmbedder:
             resp = await client.post(
                 f"{self._base}/embeddings",
                 headers={"Authorization": f"Bearer {self._key}"},
-                json={"model": self._model, "input": batch},
+                json={
+                    "model": self._model,
+                    "input": batch,
+                    **({"dimensions": self._dims} if self._dims else {}),
+                },
             )
             if resp.status_code in (429, 503) and attempt < 3:  # 限流：退避后重试
                 await asyncio.sleep(2 * (attempt + 1))
@@ -89,19 +95,26 @@ class SiliconFlowReranker:
             return []
         if not self._key:
             raise RuntimeError("未配置 SL_SILICONFLOW_API_KEY")
+        import asyncio
+
         import httpx
 
         async with httpx.AsyncClient(timeout=60.0, transport=self._transport) as client:
-            resp = await client.post(
-                f"{self._base}/rerank",
-                headers={"Authorization": f"Bearer {self._key}"},
-                json={
-                    "model": self._model,
-                    "query": query,
-                    "documents": [c.text for c in candidates],
-                    "top_n": min(top_k, len(candidates)),
-                },
-            )
+            for attempt in range(5):
+                resp = await client.post(
+                    f"{self._base}/rerank",
+                    headers={"Authorization": f"Bearer {self._key}"},
+                    json={
+                        "model": self._model,
+                        "query": query,
+                        "documents": [c.text for c in candidates],
+                        "top_n": min(top_k, len(candidates)),
+                    },
+                )
+                if resp.status_code in (429, 503) and attempt < 4:  # 限流：退避后重试
+                    await asyncio.sleep(3 * (attempt + 1))
+                    continue
+                break
             resp.raise_for_status()
             results = resp.json()["results"]
         out: list[Evidence] = []

@@ -23,11 +23,11 @@ from dataclasses import dataclass, field
 from core.domain import Evidence
 from core.llm import prompts
 from core.retrieval.pipeline import STRUCTURED_ROLES, PipelineConfig, RetrievalResult, coverage
-from core.text.tokens import estimate_tokens
+from core.text.tokens import generation_tokens
 
 TokenCounter = Callable[[str], int]
 
-CONTEXT_CAP = 6000  # 方案 B4：快速问答上下文上限
+CONTEXT_CAP = 10000  # 快速问答上下文上限（真实 token；12-04 随预算改真实口径，原 6000 估算）
 ANSWER_RESERVE = 1000  # 方案 B4：回答预留
 TABLE_MAX_ROWS = 30
 
@@ -126,7 +126,7 @@ def assemble(
     cfg: PipelineConfig,
     *,
     titles: dict[str, str] | None = None,
-    count: TokenCounter = estimate_tokens,
+    count: TokenCounter = generation_tokens,
     cap: int = CONTEXT_CAP,
     reserve: int = ANSWER_RESERVE,
 ) -> ContextPack:

@@ -1,0 +1,80 @@
+# ScholarLens 最终 RAG 配置（第 10 天定稿，2026-12-04，用户确认）
+#
+# = 第 8 天方案 PipelineConfig.day8()。第 10 天检索消融（X0/X2/X4/X6/X7/X8）没有一项过采纳线，
+#   见 eval/reports/retrieval/day10_ablation_2026-12-04.md。
+# 线上 core/container.py 仍用代码里的 PipelineConfig.day8()（决策 D4），
+# tests/test_final_config.py 保证本文件与代码一致：改代码默认值必须同步改这里，反之亦然。
+# 读取：eval/final_config.py 的 load_final()。
+
+version: final-v1
+
+# 离线入库（切块尺寸仍是估算口径 estimate_tokens）
+corpus:
+  chunker: v2                 # 结构化切分（core/index/structured_chunker.py）
+  chunk_tokens: {min: 150, target: 300, max: 450, tail_merge_max: 550, parent_max: 1200}
+  context_prefix: section_path  # 「[标题 > 章节路径]」；不加 LLM 前缀（X4 无收益）
+  collection: eval_v2_bgem3   # 评测集合；payload 文献库名 eval-longctx
+  sparse: bm25_idf            # 本地词法编码，只用英文
+
+models:
+  embedding: BAAI/bge-m3       # X6：Qwen3-Embedding-4B 无收益
+  reranker: BAAI/bge-reranker-v2-m3  # X7：Qwen3-Reranker-4B 无收益，不重排 −0.04
+  generation: opus             # catalog.strong_id()；网关只接受 temperature=1
+  small: deepseek              # catalog.cheap_id()：问题理解、翻译、引用校验、判官
+
+# 在线检索：PipelineConfig 的全部字段（translate_model / understand_model 取 models.small）
+retrieval:
+  translate: true
+  label_lookup: true
+  l3_path: true
+  level_control: true
+  dedupe: true
+  paper_quota: true
+  parent: true
+  attachments: true
+  reverse_mention: true
+  understand: true
+  english_only: true
+  paper_scope: true
+  sub_queries: true
+  parent_by_kind: true
+  attach_limit: true
+  citation_graph: true
+  numeric_rows: true
+  citation_expand: false      # 模式 B：无评测题，默认关
+  recall_limit: 100
+  fuse_top: 50
+  sub_top: 30
+  quota_per_paper: 2
+  label_max: 3
+  attach_max: 3
+  prefetch_top: 40
+  max_mention_chunks: 2
+  max_refs: 15
+  cite_contexts: 1
+  max_rows: 5
+  max_row_tables: 3
+  expand_seeds: 3
+  refuse_threshold: 0.0       # 拒答阈值关（用户 12-03 定），拒答靠提示词
+  keep_threshold: 0.0
+
+# 上下文组装（core/retrieval/context.py）
+# 单位：生成模型（Opus）的真实 token，用 generation_tokens = 估算 × 1.55 校准（第 10 天按网关实际值标定，
+# 单次误差约 ±25%）。用户 12-04 定：原估算口径 3500 / 5000 / 6000 改为真实口径。
+assembly:
+  token_ratio: 1.55
+  budget_small: 5500          # 事实 / 数值 / 位置 / 引用题（X8：×0.7 −0.05，×1.3 未过线）
+  budget_large: 8000          # 方法 / 对比 / 综述题
+  context_cap: 10000          # 上限，预算取 min(题型预算, 上限 − 系统提示 − 问题 − 回答预留)
+  answer_reserve: 1000
+
+# 引用校验（core/verify/citation.py，V1–V6）
+verify:
+  threshold: 0.75
+  rewrite: true               # D3：改写回写后要点覆盖不降（第 9 天 0.97 / 0.96 不变）
+  judge_version: cite-v3
+
+# 评测判官（eval/standards/judge_v1.md：未达合格线、偏严，分数作保守下界）
+eval:
+  kp_judge_version: kp-v3
+  frozen_understanding: eval/reports/understand/frozen.json

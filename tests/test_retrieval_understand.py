@@ -55,9 +55,9 @@ def test_round_robin_dedupes():
 
 
 def test_budget_for_kind():
-    assert budget_for("fact") == 3500
-    assert budget_for("location") == 3500
-    assert budget_for("method") == 5000 and budget_for("survey") == 5000
+    assert budget_for("fact") == 5500
+    assert budget_for("location") == 5500
+    assert budget_for("method") == 8000 and budget_for("survey") == 8000
 
 
 def _res(ranked, **kw):
@@ -114,7 +114,7 @@ async def test_understand_english_only_and_subqueries():
         config=PipelineConfig.final(), llm=llm, paper_aliases={"p": ["StreamingLLM"]},
     )  # fmt: skip
     res = await pipe.retrieve("StreamingLLM 为什么丢掉初始 token 还稳定？", {"collection": "c"})
-    assert res.kind == "method" and res.budget == 5000
+    assert res.kind == "method" and res.budget == 8000
     assert res.queries["en"] == "why attention sink keeps model stable"
     assert list(res.paths) == ["dense:0", "sparse"]  # 只用英文查询
     assert "softmax denominator removed" in res.sub_ranked
