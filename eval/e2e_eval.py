@@ -61,7 +61,7 @@ SNAP = Path(__file__).parent / "reports" / "context"  # 第 8 天：每题上下
 GEN_MODEL = prompt_model()  # 快速问答生成（第 8 天起按 SL_QA_MODEL，默认 Opus）
 JUDGE_MODEL = judge_id(GEN_MODEL)  # 判分 / 校验 / 问题理解；与生成不同厂商
 INVALID_UNANSWERABLE = {"unanswerable-01"}
-LANGS = ("zh", "en")
+LANGS: tuple[str, ...] = ("zh", "en")
 
 KP_JUDGE_VERSION = "kp-v3"  # 改提示词要升版本，并在同一批人工样本上重算一致率（judge_v1.md）
 JUDGE_PROMPT = """你是严格的阅卷人。根据「标准要点」判断「回答」覆盖了哪些要点，
@@ -500,7 +500,10 @@ def main() -> int:
     )
     ap.add_argument("--run", type=int, default=0, help="第几次生成：0 沿用原缓存，1/2/3 各自独立")
     ap.add_argument("--tag", help="报告文件名后缀，默认日期")
+    ap.add_argument("--langs", nargs="+", choices=["zh", "en"], default=["zh", "en"])
     args = ap.parse_args()
+    global LANGS
+    LANGS = tuple(args.langs)  # 报告与运行都只用这些语言（第 10 天 R0/R7 只跑英文）
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     ALIASES.update(fetch_aliases())
