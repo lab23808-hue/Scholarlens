@@ -38,6 +38,7 @@ from core.retrieval.pipeline import (
 from core.text.tokens import estimate_tokens
 from eval import metrics
 from eval.dataset import RetrievalExample, load_candidates
+from eval.frozen import FrozenUnderstandingLLM
 from eval.library import fetch_aliases
 from eval.retrieval_ablation import CachedLLM, _cov, load_pg_stores
 from eval.retrieval_eval import (
@@ -296,7 +297,7 @@ async def main_async(qids: list[str] | None, only: list[str] | None) -> int:
     shared: dict[str, Any] = {
         "embedder": CachedEmbedder(SiliconFlowEmbedder(), CACHE / "embed.json"),
         "reranker": RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json"),
-        "llm": CachedLLM(MultiGatewayLLM(), CACHE / "translate.json"),
+        "llm": FrozenUnderstandingLLM(CachedLLM(MultiGatewayLLM(), CACHE / "translate.json")),
         "aliases": ALIASES,
         "vs": QdrantVectorStore(collection=collection_name("v2")),
         "parents": parents,

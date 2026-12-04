@@ -36,6 +36,7 @@ from core.text.tokens import estimate_tokens
 from core.verify.citation import CitationVerifier
 from eval import metrics
 from eval.dataset import load_candidates
+from eval.frozen import FrozenUnderstandingLLM
 from eval.library import fetch_aliases, short_names
 from eval.retrieval_ablation import CachedLLM, load_stores
 from eval.retrieval_eval import (
@@ -101,7 +102,7 @@ async def run(qid: str, lang: str, budget_arg: int | None, no_parent: bool) -> P
         vector_store=vs,
         reranker=RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json"),
         config=cfg,
-        llm=CachedLLM(base_llm, CACHE / "translate.json"),
+        llm=FrozenUnderstandingLLM(CachedLLM(base_llm, CACHE / "translate.json")),
         parent_store=parents,
         element_store=elements,
         chunk_fetcher=vs,

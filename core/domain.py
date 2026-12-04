@@ -208,11 +208,27 @@ class Claim(BaseModel):
     supported: bool = False
     best_eid: str | None = None
     span: Provenance | None = None  # 命中证据内最相似句子的位置，供前端精确高亮
+    # 第 9 天（V1–V6）
+    score: float | None = None  # 判官支持度：1 支持 / 0.5 部分 / 0 不支持；没判过为 None
+    label: str = ""  # supported / partial / unsupported / uncited_fact / uncited_other
+    numbers_ok: bool = True  # V2：论断里的数字都能在所引证据里找到
+    invalid_eids: list[str] = Field(default_factory=list)  # V1：引了证据表里不存在的编号
+    raw: str | None = None  # V5：改写前的原句（没改写为 None）
+    start: int = -1  # 论断在原答案中的区间（不含引用标记），供改写回写
+    end: int = -1
 
 
 class VerifiedAnswer(BaseModel):
-    """校验后的答案。`trust` = 有据论断占比。"""
+    """校验后的答案。
+
+    `trust` = 有据论断 / (带引用的论断 + 缺引用的事实句)（V6，第 9 天起）；
+    `trust_cited` = 旧口径，只在带引用的论断上算。
+    """
 
     answer: str
     claims: list[Claim] = Field(default_factory=list)
     trust: float = 0.0
+    answer_raw: str | None = None  # V5：改写回写前的原答案（没有改写为 None）
+    trust_cited: float = 0.0
+    missing_citation: float = 0.0  # V6：缺引用的事实句 / 全部事实性论断
+    invalid_citations: int = 0  # V1：引用编号不在证据表里的次数

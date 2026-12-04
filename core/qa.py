@@ -175,6 +175,11 @@ class QAService:
             "data": {
                 "trust": verified.trust,
                 "claims": [c.model_dump() for c in verified.claims],
+                # 第 9 天：改写过的句子已回写（answer_raw 非空时前端可用 answer 替换流式文本）
+                "answer": verified.answer,
+                "answer_raw": verified.answer_raw,
+                "missing_citation": verified.missing_citation,
+                "invalid_citations": verified.invalid_citations,
                 "evidence": {eid: ev.model_dump() for eid, ev in evidence.items()},
                 "refused": prompts.is_refusal(text),
                 "budget": budget,

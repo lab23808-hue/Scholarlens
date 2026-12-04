@@ -30,15 +30,16 @@ from core.adapters.llm_nli import LLMJudgeNLI
 from core.adapters.multi_llm import MultiGatewayLLM
 from core.adapters.qdrant_store import QdrantVectorStore
 from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
-from core.llm import prompts
+from core.llm import prompts, usage
 from core.llm.catalog import judge_id, prompt_model
 from core.qa import generate
-from core.retrieval.context import assemble
+from core.retrieval.context import ANSWER_RESERVE, CONTEXT_CAP, assemble
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline, pack
 from core.retrieval.snapshot import render_snapshot
 from core.verify.citation import CitationVerifier
 from eval import metrics
 from eval.dataset import RetrievalExample, load_candidates
+from eval.frozen import FrozenUnderstandingLLM
 from eval.library import fetch_aliases
 from eval.retrieval_ablation import CachedLLM, load_pg_stores
 from eval.retrieval_eval import (
@@ -47,8 +48,11 @@ from eval.retrieval_eval import (
     QUESTIONS,
     CachedEmbedder,
     RecordingReranker,
+    _key,
     collection_name,
+    load_cache,
     load_coverage,
+    save_cache,
 )
 
 OUT = Path(__file__).parent / "reports" / "e2e"
@@ -58,6 +62,7 @@ JUDGE_MODEL = judge_id(GEN_MODEL)  # 判分 / 校验 / 问题理解；与生成�
 INVALID_UNANSWERABLE = {"unanswerable-01"}
 LANGS = ("zh", "en")
 
+KP_JUDGE_VERSION = "kp-v3"  # 改提示词要升版本，并在同一批人工样本上重算一致率（judge_v1.md）
 JUDGE_PROMPT = """你是严格的阅卷人。根据「标准要点」判断「回答」覆盖了哪些要点，
 并判断回答是否表示资料中没有答案。
 
@@ -72,8 +77,13 @@ JUDGE_PROMPT = """你是严格的阅卷人。根据「标准要点」判断「�
 只输出 JSON：
 {{"points": [每个要点一个，取值 "covered" / "partial" / "missing"],
  "not_available": true 或 false}}
-- covered：回答明确给出了该要点的内容（措辞可以不同，数字必须一致）；
-- partial：只说对一部分；missing：没提到或说错。
+- covered：回答明确给出了该要点的内容。
+  措辞、详细程度不同不影响，要点的每个部分在回答里都有对应内容就是 covered；
+  数字必须一致，但等价写法算一致（例如回答写「256 + 128」，要点写合计 384）；
+  参考文献编号「第 N 条」与「refN-1」是同一条（第 3 条 = ref2）；
+- partial：只在要点由几部分组成、回答明确缺了其中一部分，或者缺了要点里的关键数字、条件时才用；
+  回答写得更细、换了说法、把要点内容分散在几处说，都不降为 partial；
+- missing：没提到，或说错（数字不对、结论相反）。回答里多出的内容不扣分。
 - not_available：回答的主要结论是「论文没有报告 / 证据里找不到 / 无法回答」时为 true。"""
 
 
@@ -97,6 +107,7 @@ async def judge(llm: Any, ex: RetrievalExample, question: str, answer: str) -> d
             answer=answer,
         ),
         model=JUDGE_MODEL,
+        temperature=0,  # 第 9 天：判分固定 temperature=0（KP_JUDGE_VERSION）
     )
     data: dict[str, Any] = {}
     try:
@@ -121,7 +132,13 @@ async def run_one(
     llm: Any,
     verifier: CitationVerifier,
     coverage: dict[str, set[str]],
+    gen_llm: Any = None,
+    tokens: dict[str, int] | None = None,
 ) -> dict[str, Any]:
+    """llm：问题理解、判分、校验（带缓存）；gen_llm：生成（`--run N` 时是第 N 次运行的缓存）；
+    tokens：生成请求的实际输入 token（网关返回的 usage），按提示词缓存，命中缓存的回答也能查到。"""
+    gen_llm = gen_llm or llm
+    tokens = tokens if tokens is not None else {}
     question = ex.question_zh if lang == "zh" else ex.question_en
     t0 = time.perf_counter()
     res = await pipe.retrieve(question, {"collection": CORPUS_COLLECTION})
@@ -136,11 +153,13 @@ async def run_one(
         (SNAP / f"{ex.qid}_{lang}.html").write_text(
             render_snapshot(cp, f"{ex.qid} {lang}"), "utf-8", newline="\n"
         )
+        acc = usage.start()
         answer, fallback = (
             (prompts.REFUSAL_TEXT, False)
             if cp.refused
-            else await generate(llm, user_prompt, cp.system, GEN_MODEL)
+            else await generate(gen_llm, user_prompt, cp.system, GEN_MODEL)
         )
+        _record_tokens(tokens, acc, cp.system, user_prompt)
         refused = cp.refused or prompts.is_refusal(answer)
         sys_prompt = cp.system
     else:
@@ -154,15 +173,20 @@ async def run_one(
         user_prompt = prompts.QA_PROMPT_V1.format(
             question=question, evidence=prompts.format_evidence(evidence)
         )
-        answer = await llm.complete(
+        acc = usage.start()
+        answer = await gen_llm.complete(
             user_prompt, model=GEN_MODEL, system=prompts.QA_SYSTEM_PROMPT_V1
         )
+        _record_tokens(tokens, acc, prompts.QA_SYSTEM_PROMPT_V1, user_prompt)
         refused = prompts.is_refusal(answer)
         sys_prompt = prompts.QA_SYSTEM_PROMPT_V1
         fallback = False
     ctx = "\n".join(e.text for e in packed)
     verified = await verifier.verify(answer, evidence)
     j = await judge(llm, ex, question, answer)
+    # D3：改写回写后的答案再判一次要点，看改写会不会吃掉要点
+    j2 = await judge(llm, ex, question, verified.answer) if verified.answer_raw else j
+    actual = tokens.get(_key(GEN_MODEL, sys_prompt, user_prompt))
     cov = [coverage.get(e.id) or set(e.provenance.block_ids or [e.provenance.block_id])
            for e in packed]  # fmt: skip
     import litellm
@@ -177,14 +201,43 @@ async def run_one(
         "budget": budget,
         "n_evidence": len(evidence),
         "input_tokens": int(
-            litellm.token_counter(
-                model="deepseek/deepseek-chat", text=sys_prompt + user_prompt
-            )
+            litellm.token_counter(model="deepseek/deepseek-chat", text=sys_prompt + user_prompt)
         ),
         "block_recall": metrics.covered_recall(cov, set(ex.gold), None) if ex.gold else None,
         "quote_recall": metrics.quote_recall(ex.quotes, ctx) if ex.quotes else None,
+        "actual_input_tokens": actual,  # 网关返回的实际输入 token；没有记录为 None
+        "over_cap": None if actual is None else actual > CONTEXT_CAP - ANSWER_RESERVE,
         "answer": answer,
+        "answer_verified": verified.answer,
+        "rewritten": verified.answer_raw is not None,
+        "coverage_rewritten": j2["coverage"],
         "trust": verified.trust,
+        "trust_cited": verified.trust_cited,
+        "missing_citation": verified.missing_citation,
+        "invalid_citations": verified.invalid_citations,
+        "claims": [
+            c.model_dump(
+                include={
+                    "text",
+                    "eids",
+                    "score",
+                    "label",
+                    "numbers_ok",
+                    "raw",
+                    "best_eid",
+                    "invalid_eids",
+                    "supported",
+                }
+            )
+            for c in verified.claims
+        ],  # fmt: skip
+        "evidence": {
+            eid: {
+                "paper": pipe.short_names.get(ev.provenance.paper_id, ev.provenance.paper_id),
+                "text": ev.text,
+            }
+            for eid, ev in evidence.items()
+        },  # fmt: skip
         "coverage": j["coverage"],
         "verdicts": j["verdicts"],
         "not_available": j["not_available"],
@@ -192,6 +245,13 @@ async def run_one(
         "fallback": fallback,  # 生成为空（content_filter）后用旧系统提示词重试
         "seconds": round(time.perf_counter() - t0, 1),
     }
+
+
+def _record_tokens(tokens: dict[str, int], acc: Any, system: str, prompt: str) -> None:
+    """本次真的调用了网关（没命中缓存）时，记下实际输入 token。"""
+    n = sum(e.input_tokens for e in acc.entries)
+    if n:
+        tokens[_key(GEN_MODEL, system, prompt)] = n
 
 
 def _mean(rows: list[dict[str, Any]], key: str) -> float:
@@ -274,7 +334,8 @@ def render(rows: list[dict[str, Any]]) -> str:
                     None,
                 )
                 cells.append(
-                    "—" if r is None
+                    "—"
+                    if r is None
                     else ("✅ 说明没有" if r["not_available"] else "❌ 作答")
                     + ("（系统拒答）" if r.get("refused") else "")
                 )
@@ -299,12 +360,24 @@ def render(rows: list[dict[str, Any]]) -> str:
     return "\n".join(out) + "\n"
 
 
-async def main_async(names: list[str], qids: list[str] | None, concurrency: int) -> int:
-    examples = [e for e in load_candidates(QUESTIONS) if not qids or e.qid in qids]
+async def main_async(
+    names: list[str],
+    qids: list[str] | None,
+    concurrency: int,
+    *,
+    questions: Path = QUESTIONS,
+    run: int = 0,
+    tag: str | None = None,
+) -> int:
+    examples = [e for e in load_candidates(questions) if not qids or e.qid in qids]
     # 没指定模型的调用（引用校验里改写句子等）固定用 deepseek-chat，批量判断用便宜模型
     base_llm = MultiGatewayLLM(default_id=JUDGE_MODEL)
-    llm = CachedLLM(base_llm, CACHE / "e2e_llm.json")
+    llm = FrozenUnderstandingLLM(CachedLLM(base_llm, CACHE / "e2e_llm.json"))
     verifier = CitationVerifier(LLMJudgeNLI(llm, model=JUDGE_MODEL), llm)  # type: ignore[arg-type]
+    # 第 N 次运行的生成单独缓存（run 0 沿用原来的缓存），用于多次运行取均值
+    gen_llm = llm if run == 0 else CachedLLM(base_llm, CACHE / f"e2e_gen_run{run}.json")
+    tok_path = CACHE / "e2e_gen_tokens.json"
+    tokens: dict[str, int] = load_cache(tok_path)
     parents, elements = await load_pg_stores()
     from core.adapters.neo4j_graph import Neo4jGraphStore
     from core.adapters.postgres_docs import PostgresReferenceStore
@@ -340,7 +413,8 @@ async def main_async(names: list[str], qids: list[str] | None, concurrency: int)
     async def task(n: str, ex: RetrievalExample, lang: str) -> None:
         async with sem:
             try:
-                r = await run_one(n, pipes[n], ex, lang, llm, verifier, coverage)
+                r = await run_one(n, pipes[n], ex, lang, llm, verifier, coverage, gen_llm, tokens)
+                r["run"] = run
             except Exception as exc:  # noqa: BLE001
                 print(f"[失败] {n} {ex.qid} {lang}: {exc}", flush=True)
                 return
@@ -353,8 +427,9 @@ async def main_async(names: list[str], qids: list[str] | None, concurrency: int)
 
     await asyncio.gather(*(task(n, ex, lg) for n in names for ex in examples for lg in LANGS))
     rows.sort(key=lambda r: (names.index(r["config"]), r["qid"], r["lang"]))
+    save_cache(tok_path, tokens)
     OUT.mkdir(parents=True, exist_ok=True)
-    tag = "smoke" if qids else str(date.today())
+    tag = tag or ("smoke" if qids else str(date.today()))
     (OUT / f"batch_{tag}.json").write_text(
         json.dumps(rows, ensure_ascii=False, indent=1), "utf-8", newline="\n"
     )
@@ -372,6 +447,11 @@ def main() -> int:
     ap.add_argument("--configs", nargs="*", default=["day6_base", "day6_best", "new"])
     ap.add_argument("--qids", nargs="*")
     ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument(
+        "--questions", type=Path, default=QUESTIONS, help="题目文件（留出集 holdout.jsonl）"
+    )
+    ap.add_argument("--run", type=int, default=0, help="第几次生成：0 沿用原缓存，1/2/3 各自独立")
+    ap.add_argument("--tag", help="报告文件名后缀，默认日期")
     args = ap.parse_args()
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
@@ -379,7 +459,17 @@ def main() -> int:
     kw: dict[str, Any] = {}
     if sys.platform == "win32":
         kw["loop_factory"] = asyncio.SelectorEventLoop  # psycopg 异步需要
-    return asyncio.run(main_async(args.configs, args.qids, args.concurrency), **kw)
+    return asyncio.run(
+        main_async(
+            args.configs,
+            args.qids,
+            args.concurrency,
+            questions=args.questions,
+            run=args.run,
+            tag=args.tag,
+        ),
+        **kw,
+    )
 
 
 if __name__ == "__main__":

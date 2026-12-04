@@ -29,6 +29,7 @@ from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
 from core.llm.catalog import judge_id, prompt_model
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline
 from eval.dataset import RetrievalExample, load_candidates
+from eval.frozen import FrozenUnderstandingLLM
 from eval.library import fetch_aliases
 from eval.retrieval_ablation import CachedLLM, load_pg_stores
 from eval.retrieval_eval import (
@@ -137,7 +138,9 @@ def render(rows: list[dict[str, Any]]) -> str:
 
 async def main_async(config: str, qids: list[str] | None) -> int:
     examples = [e for e in load_candidates(QUESTIONS) if not qids or e.qid in qids]
-    llm = CachedLLM(MultiGatewayLLM(default_id=judge_id(prompt_model())), CACHE / "e2e_llm.json")
+    llm = FrozenUnderstandingLLM(
+        CachedLLM(MultiGatewayLLM(default_id=judge_id(prompt_model())), CACHE / "e2e_llm.json")
+    )
     parents, elements = await load_pg_stores()
     from core.adapters.neo4j_graph import Neo4jGraphStore
     from core.adapters.postgres_docs import PostgresReferenceStore

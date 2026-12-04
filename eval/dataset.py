@@ -57,6 +57,8 @@ def load_candidates(path: str | Path, *, keep_excluded: bool = False) -> list[Re
         if not line.strip():
             continue
         d = json.loads(line)
+        if "qid" not in d:  # 留出集文件头（_meta：随机种子、分层）
+            continue
         if not keep_excluded and d["qid"] in EXCLUDED:
             continue
         gold: dict[str, int] = {}
