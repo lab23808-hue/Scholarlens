@@ -267,10 +267,10 @@ cd apps/web && npm run dev
 
 ```bash
 # 准备一个 JSONL：每行 {"qid","question","gold_answer","gold_evidence_ids","answerable"}
-uv run python -m eval.cli path/to/dev.jsonl
+uv run python -m eval.legacy.cli path/to/dev.jsonl
 ```
 
-消融矩阵（B0→+6）定义在 `eval/ablation.py`，`run_ablation` 对每个配置装不同 adapter 组合后评测。真实数值填进 PRD 第 12 章的表格。
+消融矩阵（B0→+6）定义在 `eval/legacy/ablation.py`，`run_ablation` 对每个配置装不同 adapter 组合后评测。真实数值填进 PRD 第 12 章的表格。
 
 ---
 

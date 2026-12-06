@@ -1,10 +1,13 @@
 """第 10 天消融（方案 10.1）：只评检索，冻结问题理解 → 确定性。
 
-    python -m eval.ablation_day10 chunks         # X2：按 250 / 350 / 450 重切；另有当前代码重切
-    python -m eval.ablation_day10 check          # 默认尺寸重切的正文块 = 现有 v2
-    python -m eval.ablation_day10 prefix         # X4：v2 子块加 LLM 英文上下文前缀（有缓存）
-    python -m eval.ablation_day10 index t250 ... # 建向量集合（只写 Qdrant，不动 Postgres / Neo4j）
-    python -m eval.ablation_day10 run [--only ...] [--qids ...]
+    python -m eval.retrieval.ablation_day10 chunks
+        # X2：按 250 / 350 / 450 重切；另有当前代码重切
+    python -m eval.retrieval.ablation_day10 check          # 默认尺寸重切的正文块 = 现有 v2
+    python -m eval.retrieval.ablation_day10 prefix
+        # X4：v2 子块加 LLM 英文上下文前缀（有缓存）
+    python -m eval.retrieval.ablation_day10 index t250 ...
+        # 建向量集合（只写 Qdrant，不动 Postgres / Neo4j）
+    python -m eval.retrieval.ablation_day10 run [--only ...] [--qids ...]
 
 - 所有配置都用 `PipelineConfig.day8()`，只换一个因素：切分（X2）、前缀（X4）、稠密模型（X6）、
   重排（X7），预算倍数（X8）在同一次检索结果上按 0.7 / 1.0 / 1.3 倍预算装箱。
@@ -33,15 +36,15 @@ from core.domain import ChunkSet, Evidence, Granularity
 from core.llm.catalog import cheap_id
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline, RetrievalResult, pack
 from core.text.tokens import estimate_tokens
-from eval import metrics
-from eval.corpus_cli import COLLECTION, load_ir
-from eval.corpus_cli import collection_name as corpus_collection_name
-from eval.dataset import RetrievalExample, load_candidates
-from eval.frozen import FrozenUnderstandingLLM
-from eval.library import fetch_aliases
-from eval.retrieval_ablation import CachedLLM, _cov
-from eval.retrieval_ablation2 import FRONT_ROLES, HIT_ROLES, LANGS
-from eval.retrieval_eval import (
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.frozen import FrozenUnderstandingLLM
+from eval.common.library import fetch_aliases
+from eval.corpus_tools.corpus_cli import COLLECTION, load_ir
+from eval.corpus_tools.corpus_cli import collection_name as corpus_collection_name
+from eval.retrieval.retrieval_ablation import CachedLLM, _cov
+from eval.retrieval.retrieval_ablation2 import FRONT_ROLES, HIT_ROLES, LANGS
+from eval.retrieval.retrieval_eval import (
     CACHE,
     CHUNKS,
     CORPUS_COLLECTION,

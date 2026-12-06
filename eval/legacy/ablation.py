@@ -10,8 +10,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from core.qa import QAService
-from eval.dataset import EvalExample
-from eval.runner import EvalReport, run_suite
+from eval.common.dataset import EvalExample
+from eval.legacy.runner import EvalReport, run_suite
 
 
 @dataclass(frozen=True)

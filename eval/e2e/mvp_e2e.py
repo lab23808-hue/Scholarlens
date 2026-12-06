@@ -1,6 +1,6 @@
 """R0 = 真正的 MVP（提交 3dca452）端到端，用现在的判官打分（同一把尺子）。
 
-    python -m eval.mvp_e2e                 # 调参集 + 留出集，英文
+    python -m eval.e2e.mvp_e2e                 # 调参集 + 留出集，英文
 
 检索在 MVP 代码上重放（`../mvp_3dca452/mvp_replay.py`），
 结果在 eval/reports/mvp/evidence_*_en.json：
@@ -16,7 +16,6 @@ import asyncio
 import json
 import sys
 import time
-from pathlib import Path
 from typing import Any
 
 from core.adapters.llm_nli import LLMJudgeNLI
@@ -25,9 +24,10 @@ from core.domain import Evidence
 from core.ingest.schema import Provenance
 from core.llm import prompts, usage
 from core.verify.citation import CitationVerifier
-from eval import metrics
-from eval.dataset import RetrievalExample, load_candidates
-from eval.e2e_eval import (
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.paths import EVAL_DIR
+from eval.e2e.e2e_eval import (
     GEN_MODEL,
     JUDGE_MODEL,
     OUT,
@@ -35,11 +35,11 @@ from eval.e2e_eval import (
     judge,
     render,
 )
-from eval.retrieval_ablation import CachedLLM
-from eval.retrieval_eval import CACHE, QUESTIONS, _key, load_cache, save_cache
+from eval.retrieval.retrieval_ablation import CachedLLM
+from eval.retrieval.retrieval_eval import CACHE, QUESTIONS, _key, load_cache, save_cache
 
-MVP = Path(__file__).parent / "reports" / "mvp"
-HOLDOUT = Path(__file__).parent / "reports" / "questions" / "holdout.jsonl"
+MVP = EVAL_DIR / "reports" / "mvp"
+HOLDOUT = EVAL_DIR / "reports" / "questions" / "holdout.jsonl"
 
 
 def _evidence(items: list[dict[str, Any]]) -> dict[str, Evidence]:
@@ -167,7 +167,7 @@ async def main_async() -> int:
 def main() -> int:
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
-    import eval.e2e_eval as e2e
+    import eval.e2e.e2e_eval as e2e
 
     e2e.LANGS = ("en",)  # 报告只出英文列
     return asyncio.run(main_async())

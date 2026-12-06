@@ -27,4 +27,4 @@ fmt:
 	uv run ruff format core apps eval tests
 
 eval:
-	uv run python -m eval.cli $(SUITE)
+	uv run python -m eval.legacy.cli $(SUITE)

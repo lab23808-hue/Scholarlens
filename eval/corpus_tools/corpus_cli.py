@@ -1,14 +1,19 @@
 """评测语料的解析与存档。
 
-    python -m eval.corpus_cli parse            # 用 MinerU 解析 manifest 里还没解析过的论文
-    python -m eval.corpus_cli parse --force    # 全部重新解析（会消耗 MinerU 额度）
-    python -m eval.corpus_cli rebuild          # 映射逻辑改了之后，从存档 zip 重建 IR，不调用 MinerU
-    python -m eval.corpus_cli chunk            # 20 篇切分 v1/v2，存 chunks/，出对比页和验收
-    python -m eval.corpus_cli index --chunker v2              # 20 篇入库（读本地切分结果）
-    python -m eval.corpus_cli index --chunker v2 --no-vectors # 只写 Postgres、Neo4j，不调嵌入
-    python -m eval.corpus_cli index --chunker v1 --vectors-only
+    python -m eval.corpus_tools.corpus_cli parse
+        # 用 MinerU 解析 manifest 里还没解析过的论文
+    python -m eval.corpus_tools.corpus_cli parse --force    # 全部重新解析（会消耗 MinerU 额度）
+    python -m eval.corpus_tools.corpus_cli rebuild
+        # 映射逻辑改了之后，从存档 zip 重建 IR，不调用 MinerU
+    python -m eval.corpus_tools.corpus_cli chunk
+        # 20 篇切分 v1/v2，存 chunks/，出对比页和验收
+    python -m eval.corpus_tools.corpus_cli index --chunker v2
+        # 20 篇入库（读本地切分结果）
+    python -m eval.corpus_tools.corpus_cli index --chunker v2 --no-vectors
+        # 只写 Postgres、Neo4j，不调嵌入
+    python -m eval.corpus_tools.corpus_cli index --chunker v1 --vectors-only
         # 只写向量库和切分相关的父块、元素；复用已存的参考文献，不调用 LLM
-    python -m eval.corpus_cli backfill
+    python -m eval.corpus_tools.corpus_cli backfill
         # 补齐元素表 label_no/text（本地 + Postgres）、修正论文别名
 
 存档布局（本地，已加入 .gitignore）：
@@ -27,17 +32,17 @@ import json
 import sys
 import time
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from core.adapters.mineru_cloud import MinerUCloudParser, ir_from_zip
 from core.ingest.schema import PaperIR
+from eval.common.paths import EVAL_DIR, PROJECT_DIR
 
-ROOT = Path(__file__).parent / "corpus"
+ROOT = EVAL_DIR / "corpus"
 RAW = ROOT / "raw"
 IR = ROOT / "ir"
 MANIFEST = ROOT / "manifest.json"
-PROJECT = Path(__file__).parent.parent
+PROJECT = PROJECT_DIR
 CHUNKS = ROOT / "chunks"
 COLLECTION = "eval-longctx"  # 评测语料的文献库名（papers.yaml 的 collection）
 
@@ -133,7 +138,7 @@ def cmd_rebuild() -> int:
 
 
 def cmd_chunk() -> int:
-    from eval.chunk_preview import acceptance, load_paper, preview, run
+    from eval.corpus_tools.chunk_preview import acceptance, load_paper, preview, run
 
     bad = 0
     for e in load_manifest():

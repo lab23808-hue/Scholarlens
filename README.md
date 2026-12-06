@@ -153,7 +153,7 @@ curl -X POST localhost:8000/billing/checkout \
 ### 跑评测
 
 ```bash
-uv run python -m eval.cli path/to/dev.jsonl   # QASPER 风格的 {qid,question,gold_answer,...}
+uv run python -m eval.legacy.cli path/to/dev.jsonl   # QASPER 风格的 {qid,question,gold_answer,...}
 ```
 
 ---

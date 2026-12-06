@@ -2,7 +2,7 @@
 
 只做「不改变含义」的规范化，全部是纯函数，在 MinerU 结果映射成 PaperIR 时调用
 （core/adapters/mineru_cloud.py）。要调整某条清洗规则，只改这个文件，再用
-`python -m eval.corpus_cli rebuild` 从存档重建即可，不需要重新调用 MinerU。
+`python -m eval.corpus_tools.corpus_cli rebuild` 从存档重建即可，不需要重新调用 MinerU。
 
 规则来源：在 20 篇评测语料上统计出的问题（见 docs/rag_mvp_plan.md 与提交记录）。
 """

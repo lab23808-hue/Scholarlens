@@ -1,7 +1,9 @@
 """第 6 天检索消融：新检索流水线（core/retrieval/pipeline.py）在不同开关下的召回。
 
-    python -m eval.retrieval_ablation      # v2 基线、逐项单开、全开、全开逐项关闭；v1 基线、全开
-    python -m eval.retrieval_ablation --qids fact-01 location-03 --configs base all   # 冒烟
+    python -m eval.retrieval.retrieval_ablation
+        # v2 基线、逐项单开、全开、全开逐项关闭；v1 基线、全开
+    python -m eval.retrieval.retrieval_ablation --qids fact-01 location-03 --configs base all
+        # 冒烟
 
 判定沿用第 5 天：切块覆盖了标准证据所在的解析块即算召回；同 token 预算（1000 / 2000）比较。
 两个口径：「全部」= 预算内所有内容（含父块、附件、提及正文）；「只算命中」= 去掉附件和提及正文。
@@ -27,10 +29,10 @@ from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
 from core.domain import ChunkSet, Evidence
 from core.llm.catalog import cheap_id
 from core.retrieval.pipeline import SWITCHES, PipelineConfig, RetrievalPipeline, pack
-from eval import metrics
-from eval.dataset import RetrievalExample, load_candidates
-from eval.library import fetch_aliases
-from eval.retrieval_eval import (
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.library import fetch_aliases
+from eval.retrieval.retrieval_eval import (
     CACHE,
     CHUNKS,
     CORPUS_COLLECTION,

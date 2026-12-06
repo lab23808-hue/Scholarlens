@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ScholarLens RAG 评测总结报告</title>
+<style>
+body{font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;max-width:1100px;margin:32px auto;padding:0 20px;color:#1f2937}
+h1{font-size:24px;margin-bottom:4px}h2{font-size:19px;margin-top:34px;border-bottom:2px solid #e5e7eb;padding-bottom:4px}h3{font-size:16px;margin-top:22px}
+.meta{color:#6b7280;font-size:13.5px}
+table{border-collapse:collapse;width:100%;margin:8px 0 4px;font-size:14px}
+th,td{border:1px solid #e5e7eb;padding:6px 9px;vertical-align:top;text-align:left}th{background:#f9fafb}
+code{background:#f3f4f6;padding:0 4px;border-radius:3px;font-size:13px}
+pre{background:#f9fafb;border:1px solid #e5e7eb;padding:8px 12px;overflow-x:auto}
+pre.mermaid{background:#fff;text-align:center}
+li.sub{margin-left:22px;list-style:circle}
+.charts svg{margin:6px 0 14px}svg{display:block;margin:10px 0 16px}
+</style>
+</head>
+<body>
+<h1>ScholarLens RAG 评测总结报告</h1>
+<p class="meta">2026-12-04 定稿。范围：第 0–10 天 RAG 评测与优化（11-27 → 12-04）。<br>最终配置 <code>eval/configs/final.yaml</code>（提交 <code>90ad815</code>）；判官基准 <code>eval/standards/judge_v1.md</code>；过程记录 <code>eval/docs/</code> 各天方案。<br><strong>口径提醒</strong>：所有端到端分数由 deepseek-chat 判官给出，判官未达合格线、<strong>偏严</strong>（第 5 节），绝对值是保守下界，配置间相对比较可信。</p>
+<h2>1. 结论</h2>
+<h3>1.1 一句话</h3>
+<p>从 MVP（提交 <code>3dca452</code>）到最终方案，在同一把尺子下（同题、同生成模型 Opus、同判官、同引用校验），英文问答的<strong>要点覆盖 0.80 → 0.92（调参集）、0.72 → 0.97（留出集）</strong>，检索原文召回 0.55 → 0.94 / 0.87，误拒从 12–20% 降到 0，输入 token 反而少 30%。提升主要来自三件事：<strong>问题理解 + 子查询（让多需求的题每个需求都有证据）、引用检索（参考文献进入检索）、编号直取与数值相关的结构化检索</strong>。</p>
+<h3>1.2 MVP vs 最终方案（英文，各 1 次运行）</h3>
+<div class="charts"><svg viewBox="0 0 760 204" width="100%" role="img" aria-label="调参集（英文 38 题）">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">调参集（英文 38 题）</text>
+<rect x="590" y="5" width="12" height="12" fill="#9ca3af"/><text x="607" y="16" font-size="12" fill="#374151">MVP</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">最终</text>
+<text x="182" y="51" font-size="12.5" text-anchor="end" fill="#374151">要点覆盖</text>
+<rect x="190" y="34" width="400.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="595.0" y="44" font-size="11.5" fill="#374151">0.80</text>
+<rect x="190" y="47" width="460.0" height="11" rx="2" fill="#2563eb"/>
+<text x="655.0" y="57" font-size="11.5" fill="#374151">0.92</text>
+<text x="182" y="91" font-size="12.5" text-anchor="end" fill="#374151">检索原文召回</text>
+<rect x="190" y="74" width="275.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="470.0" y="84" font-size="11.5" fill="#374151">0.55</text>
+<rect x="190" y="87" width="470.0" height="11" rx="2" fill="#2563eb"/>
+<text x="665.0" y="97" font-size="11.5" fill="#374151">0.94</text>
+<text x="182" y="131" font-size="12.5" text-anchor="end" fill="#374151">引用可信度</text>
+<rect x="190" y="114" width="405.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="600.0" y="124" font-size="11.5" fill="#374151">0.81</text>
+<rect x="190" y="127" width="440.0" height="11" rx="2" fill="#2563eb"/>
+<text x="635.0" y="137" font-size="11.5" fill="#374151">0.88</text>
+<text x="182" y="171" font-size="12.5" text-anchor="end" fill="#374151">误拒率</text>
+<rect x="190" y="154" width="60.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="255.0" y="164" font-size="11.5" fill="#374151">0.12</text>
+<rect x="190" y="167" width="1.0" height="11" rx="2" fill="#2563eb"/>
+<text x="196.0" y="177" font-size="11.5" fill="#374151">0.00</text>
+</svg><svg viewBox="0 0 760 204" width="100%" role="img" aria-label="留出集（英文 12 题）">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">留出集（英文 12 题）</text>
+<rect x="590" y="5" width="12" height="12" fill="#9ca3af"/><text x="607" y="16" font-size="12" fill="#374151">MVP</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">最终</text>
+<text x="182" y="51" font-size="12.5" text-anchor="end" fill="#374151">要点覆盖</text>
+<rect x="190" y="34" width="360.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="555.0" y="44" font-size="11.5" fill="#374151">0.72</text>
+<rect x="190" y="47" width="485.0" height="11" rx="2" fill="#2563eb"/>
+<text x="680.0" y="57" font-size="11.5" fill="#374151">0.97</text>
+<text x="182" y="91" font-size="12.5" text-anchor="end" fill="#374151">检索原文召回</text>
+<rect x="190" y="74" width="275.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="470.0" y="84" font-size="11.5" fill="#374151">0.55</text>
+<rect x="190" y="87" width="435.0" height="11" rx="2" fill="#2563eb"/>
+<text x="630.0" y="97" font-size="11.5" fill="#374151">0.87</text>
+<text x="182" y="131" font-size="12.5" text-anchor="end" fill="#374151">引用可信度</text>
+<rect x="190" y="114" width="380.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="575.0" y="124" font-size="11.5" fill="#374151">0.76</text>
+<rect x="190" y="127" width="460.0" height="11" rx="2" fill="#2563eb"/>
+<text x="655.0" y="137" font-size="11.5" fill="#374151">0.92</text>
+<text x="182" y="171" font-size="12.5" text-anchor="end" fill="#374151">误拒率</text>
+<rect x="190" y="154" width="100.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="295.0" y="164" font-size="11.5" fill="#374151">0.20</text>
+<rect x="190" y="167" width="1.0" height="11" rx="2" fill="#2563eb"/>
+<text x="196.0" y="177" font-size="11.5" fill="#374151">0.00</text>
+</svg><svg viewBox="0 0 760 124" width="100%" role="img" aria-label="实际输入 token（中位）">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">实际输入 token（中位）</text>
+<rect x="590" y="5" width="12" height="12" fill="#9ca3af"/><text x="607" y="16" font-size="12" fill="#374151">MVP</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">最终</text>
+<text x="182" y="51" font-size="12.5" text-anchor="end" fill="#374151">调参集</text>
+<rect x="190" y="34" width="402.2" height="11" rx="2" fill="#9ca3af"/>
+<text x="597.2" y="44" font-size="11.5" fill="#374151">10054</text>
+<rect x="190" y="47" width="285.7" height="11" rx="2" fill="#2563eb"/>
+<text x="480.7" y="57" font-size="11.5" fill="#374151">7142</text>
+<text x="182" y="91" font-size="12.5" text-anchor="end" fill="#374151">留出集</text>
+<rect x="190" y="74" width="475.9" height="11" rx="2" fill="#9ca3af"/>
+<text x="670.9" y="84" font-size="11.5" fill="#374151">11897</text>
+<rect x="190" y="87" width="299.6" height="11" rx="2" fill="#2563eb"/>
+<text x="494.6" y="97" font-size="11.5" fill="#374151">7490</text>
+</svg></div>
+<table>
+<tr><th>指标</th><th>调参集（38 题） MVP → 最终</th><th>留出集（12 题） MVP → 最终</th></tr>
+<tr><td><strong>要点覆盖</strong></td><td><strong>0.80 → 0.92</strong></td><td><strong>0.72 → 0.97</strong></td></tr>
+<tr><td>要点覆盖（去掉空回答）</td><td>0.83 → 0.98</td><td>0.80 → 0.97</td></tr>
+<tr><td>检索原文召回</td><td>0.55 → 0.94</td><td>0.55 → 0.87</td></tr>
+<tr><td>引用可信度（新口径 / 只算带引用的句子）</td><td>0.81 / 0.90 → 0.88 / 0.93</td><td>0.76 / 0.84 → 0.92 / 0.97</td></tr>
+<tr><td>缺引用率</td><td>0.09 → 0.05</td><td>0.09 → 0.06</td></tr>
+<tr><td>无效引用编号</td><td>0 → 0</td><td>0 → 0</td></tr>
+<tr><td>误拒率（可答题说「没有」）</td><td>0.12 → 0</td><td>0.20 → 0</td></tr>
+<tr><td>不可答题说明没有</td><td>1.00 → 0.80 *</td><td>1.00 → 1.00</td></tr>
+<tr><td>实际输入 token（中位）</td><td>10054 → 7142</td><td>11897 → 7490</td></tr>
+</table>
+<p>* unanswerable-01：最终方案回答「报告了 MMLU（原窗口下评测），没有 GSM8K」，内容正确，判官因主结论不是「没报告」判错；题目本身有歧义。</p>
+<p><strong>按题型（调参集，英文）</strong>：</p>
+<svg viewBox="0 0 760 324" width="100%" role="img" aria-label="按题型：要点覆盖（调参集，英文）">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">按题型：要点覆盖（调参集，英文）</text>
+<rect x="590" y="5" width="12" height="12" fill="#9ca3af"/><text x="607" y="16" font-size="12" fill="#374151">MVP</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">最终</text>
+<text x="182" y="51" font-size="12.5" text-anchor="end" fill="#374151">引用</text>
+<rect x="190" y="34" width="145.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="340.0" y="44" font-size="11.5" fill="#374151">0.29</text>
+<rect x="190" y="47" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="57" font-size="11.5" fill="#374151">1.00</text>
+<text x="182" y="91" font-size="12.5" text-anchor="end" fill="#374151">数值</text>
+<rect x="190" y="74" width="300.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="495.0" y="84" font-size="11.5" fill="#374151">0.60</text>
+<rect x="190" y="87" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="97" font-size="11.5" fill="#374151">1.00</text>
+<text x="182" y="131" font-size="12.5" text-anchor="end" fill="#374151">综述</text>
+<rect x="190" y="114" width="465.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="660.0" y="124" font-size="11.5" fill="#374151">0.93</text>
+<rect x="190" y="127" width="485.0" height="11" rx="2" fill="#2563eb"/>
+<text x="680.0" y="137" font-size="11.5" fill="#374151">0.97</text>
+<text x="182" y="171" font-size="12.5" text-anchor="end" fill="#374151">位置</text>
+<rect x="190" y="154" width="470.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="665.0" y="164" font-size="11.5" fill="#374151">0.94</text>
+<rect x="190" y="167" width="375.0" height="11" rx="2" fill="#2563eb"/>
+<text x="570.0" y="177" font-size="11.5" fill="#374151">0.75</text>
+<text x="182" y="211" font-size="12.5" text-anchor="end" fill="#374151">方法</text>
+<rect x="190" y="194" width="400.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="595.0" y="204" font-size="11.5" fill="#374151">0.80</text>
+<rect x="190" y="207" width="385.0" height="11" rx="2" fill="#2563eb"/>
+<text x="580.0" y="217" font-size="11.5" fill="#374151">0.77</text>
+<text x="182" y="251" font-size="12.5" text-anchor="end" fill="#374151">对比</text>
+<rect x="190" y="234" width="500.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="695.0" y="244" font-size="11.5" fill="#374151">1.00</text>
+<rect x="190" y="247" width="465.0" height="11" rx="2" fill="#2563eb"/>
+<text x="660.0" y="257" font-size="11.5" fill="#374151">0.93</text>
+<text x="182" y="291" font-size="12.5" text-anchor="end" fill="#374151">事实</text>
+<rect x="190" y="274" width="500.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="695.0" y="284" font-size="11.5" fill="#374151">1.00</text>
+<rect x="190" y="287" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="297" font-size="11.5" fill="#374151">1.00</text>
+</svg><svg viewBox="0 0 760 324" width="100%" role="img" aria-label="按题型：检索原文召回（调参集，英文）">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">按题型：检索原文召回（调参集，英文）</text>
+<rect x="590" y="5" width="12" height="12" fill="#9ca3af"/><text x="607" y="16" font-size="12" fill="#374151">MVP</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">最终</text>
+<text x="182" y="51" font-size="12.5" text-anchor="end" fill="#374151">引用</text>
+<rect x="190" y="34" width="1.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="196.0" y="44" font-size="11.5" fill="#374151">0.00</text>
+<rect x="190" y="47" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="57" font-size="11.5" fill="#374151">1.00</text>
+<text x="182" y="91" font-size="12.5" text-anchor="end" fill="#374151">数值</text>
+<rect x="190" y="74" width="1.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="196.0" y="84" font-size="11.5" fill="#374151">0.00</text>
+<rect x="190" y="87" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="97" font-size="11.5" fill="#374151">1.00</text>
+<text x="182" y="131" font-size="12.5" text-anchor="end" fill="#374151">综述</text>
+<rect x="190" y="114" width="185.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="380.0" y="124" font-size="11.5" fill="#374151">0.37</text>
+<rect x="190" y="127" width="475.0" height="11" rx="2" fill="#2563eb"/>
+<text x="670.0" y="137" font-size="11.5" fill="#374151">0.95</text>
+<text x="182" y="171" font-size="12.5" text-anchor="end" fill="#374151">位置</text>
+<rect x="190" y="154" width="395.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="590.0" y="164" font-size="11.5" fill="#374151">0.79</text>
+<rect x="190" y="167" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="177" font-size="11.5" fill="#374151">1.00</text>
+<text x="182" y="211" font-size="12.5" text-anchor="end" fill="#374151">方法</text>
+<rect x="190" y="194" width="500.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="695.0" y="204" font-size="11.5" fill="#374151">1.00</text>
+<rect x="190" y="207" width="415.0" height="11" rx="2" fill="#2563eb"/>
+<text x="610.0" y="217" font-size="11.5" fill="#374151">0.83</text>
+<text x="182" y="251" font-size="12.5" text-anchor="end" fill="#374151">对比</text>
+<rect x="190" y="234" width="320.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="515.0" y="244" font-size="11.5" fill="#374151">0.64</text>
+<rect x="190" y="247" width="400.0" height="11" rx="2" fill="#2563eb"/>
+<text x="595.0" y="257" font-size="11.5" fill="#374151">0.80</text>
+<text x="182" y="291" font-size="12.5" text-anchor="end" fill="#374151">事实</text>
+<rect x="190" y="274" width="500.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="695.0" y="284" font-size="11.5" fill="#374151">1.00</text>
+<rect x="190" y="287" width="500.0" height="11" rx="2" fill="#2563eb"/>
+<text x="695.0" y="297" font-size="11.5" fill="#374151">1.00</text>
+</svg>
+<table>
+<tr><th>题型</th><th>要点覆盖 MVP → 最终</th><th>原文召回 MVP → 最终</th><th>说明</th></tr>
+<tr><td>引用</td><td>0.29 → 1.00</td><td>0.00 → 1.00</td><td>MVP 的参考文献不进检索，引用题无法回答</td></tr>
+<tr><td>数值</td><td>0.60 → 1.00</td><td>0.00 → 1.00</td><td>MVP 的表格被整节大块淹没，原文没进上下文</td></tr>
+<tr><td>综述</td><td>0.93 → 0.97</td><td>0.37 → 0.95</td><td>MVP 靠 Opus 自身知识补，证据其实不全</td></tr>
+<tr><td>位置</td><td>0.94 → 0.75</td><td>0.79 → 1.00</td><td>最终方案 location-02 是空回答（网关过滤），否则 1.00</td></tr>
+<tr><td>方法</td><td>0.80 → 0.77</td><td>1.00 → 0.83</td><td>最终方案 method-02 是空回答；method-05 一个要点判 partial</td></tr>
+<tr><td>对比</td><td>1.00 → 0.93</td><td>0.64 → 0.80</td><td>comparison-01 少 1 个要点</td></tr>
+<tr><td>事实</td><td>1.00 → 1.00</td><td>1.00 → 1.00</td><td>—</td></tr>
+</table>
+<ul>
+<li><strong>留出集的提升比调参集大</strong>（+0.25 vs +0.12），说明改进不是只对 38 道调参题有效。但留出集的检索召回（0.87）低于调参集（0.94），引用题 0.50、对比题 0.67，检索仍有对调参题的过拟合。</li>
+<li>最终方案比 MVP 差的 4 题里，2 题是网关内容过滤导致的空回答，不是方案本身。</li>
+<li>如何读这些数：每边只跑 1 次（Opus 只接受 temperature=1，有生成波动）；调参集 33 道可答题，单题约 0.03；留出集 10 道，单题约 0.1。</li>
+</ul>
+<h3>1.3 最终配置（<code>eval/configs/final.yaml</code>，= <code>PipelineConfig.day8()</code>）</h3>
+<table>
+<tr><th>环节</th><th>配置</th></tr>
+<tr><td>解析</td><td>MinerU（VLM）+ 题注还原、子图合并、正文/题注分离、文字清洗；LLM 图表判官（parse-v1）</td></tr>
+<tr><td>切分</td><td>v2 结构化切分：子块 150–450（目标 300）估算 token，父块 ≤ 1200；图表进元素表，子块里只留题注占位；检索前缀只用 <code>[论文 &gt; 章节]</code>，<strong>不加 LLM 前缀</strong></td></tr>
+<tr><td>入库</td><td>Qdrant <code>eval_v2_bgem3</code>（稠密 bge-m3 + 稀疏 BM25/IDF）；Postgres 论文卡片、父块、元素表、参考文献、数值行；Neo4j 引用图</td></tr>
+<tr><td>问题理解</td><td>deepseek-chat 一次调用：题型（7 类）、英文检索查询、点名论文、≤ 4 个子查询、引用对象、数值槽位</td></tr>
+<tr><td>检索</td><td>中文问题只用英文查询检索与重排；点名论文限定范围；稠密 + 稀疏（+ 元素块一路）→ RRF → bge-reranker-v2-m3；子查询各自检索后轮流合并；编号直取、引用检索、数值行排在最前；去重、多论文配额</td></tr>
+<tr><td>扩展</td><td>方法 / 对比题换父块；图表附件（有信号时、≤ 3 个）；反向提及正文</td></tr>
+<tr><td>组装</td><td>证据预算按题型：事实 / 数值 / 位置 / 引用 <strong>5500</strong>，方法 / 对比 / 综述 <strong>8000</strong>（真实 token，<code>generation_tokens</code> = 估算 × 1.55）；上限 10000、回答预留 1000；去重、同块合并、表格截断；<code>[e3] 《YaRN》 · p.6</code> 抬头</td></tr>
+<tr><td>生成</td><td>Opus（网关只接受 temperature=1）；快速问答提示词 V2（只依据证据、逐句引用、允许「答一部分 + 说明没有的部分」）；回答为空时换旧系统提示词重试</td></tr>
+<tr><td>拒答</td><td>阈值关（τ_refuse = 0），拒答交给提示词</td></tr>
+<tr><td>引用校验</td><td>V1–V6：Markdown 结构切论断、数值规范化比对、deepseek-chat 判官（cite-v3，三档）、并发、改写回写（开）、缺引用率</td></tr>
+<tr><td>判分（评测）</td><td>要点判官 kp-v3（deepseek-chat，temperature 0）</td></tr>
+</table>
+<h2>2. 数据流</h2>
+<h3>2.1 离线：PDF → 可检索的库</h3>
+<pre class="mermaid">flowchart TD
+  A[PDF] --&gt; B[MinerU 云解析 VLM&lt;br/&gt;content_list + layout.json]
+  B --&gt; C[归一化为 PaperIR&lt;br/&gt;题注还原 · 子图合并 · 文字清洗]
+  C --&gt; D[规则检查 P-01~P-12&lt;br/&gt;LLM 图表判官]
+  C --&gt; E[v2 结构化切分&lt;br/&gt;L0 摘要 · L2 子块 · L3 元素块 · 父块 · 元素表]
+  C --&gt; F[参考文献结构化&lt;br/&gt;库内互联 · 引用标记识别]
+  F --&gt; E2[子块标 cites]
+  E --&gt; E2
+  E2 --&gt; G[(Qdrant&lt;br/&gt;稠密 bge-m3 + 稀疏 BM25/IDF)]
+  E --&gt; H[(Postgres&lt;br/&gt;parent_blocks · paper_elements)]
+  F --&gt; I[(Postgres paper_references)]
+  C --&gt; J[表格 → 数值行&lt;br/&gt;deepseek-chat] --&gt; K[(Postgres result_rows)]
+  F --&gt; L[(Neo4j 引用图&lt;br/&gt;Work -CITES→ Work)]
+  C --&gt; M[(Postgres papers&lt;br/&gt;论文卡片 · 别名)]</pre>
+<table>
+<tr><th>步骤</th><th>输入 → 输出</th><th>关键参数</th><th>存在哪里</th></tr>
+<tr><td>解析</td><td>PDF → MinerU zip（content_list、layout）</td><td>VLM 模式</td><td>本地 <code>eval/corpus/raw/</code>、RustFS</td></tr>
+<tr><td>归一化</td><td>content_list → PaperIR（块、章节路径、题注、参考文献）</td><td>题注按坐标还原；子图合并规则</td><td><code>eval/corpus/ir/</code></td></tr>
+<tr><td>质检</td><td>PaperIR + PDF 文字层 → 规则检查、判官结论</td><td>12 条规则；判官只看有图表的页</td><td><code>judge/&lt;id&gt;.json</code></td></tr>
+<tr><td>切分</td><td>PaperIR → ChunkSet</td><td>子块 150/300/450，父块 1200；不调 LLM</td><td><code>eval/corpus/chunks/v2/</code></td></tr>
+<tr><td>入库 7 步</td><td>参考文献 → 切块 + cites → 向量 → 父块/元素 → 数值行 → 引用图 → 论文卡片</td><td>每步先删后写，可重复</td><td>Qdrant / Postgres / Neo4j</td></tr>
+</table>
+<p>规模（20 篇）：Qdrant 1344 点；父块 461、元素 485、参考文献 1014（库内 55）、数值行 3901；Neo4j 库内互引边 55。</p>
+<h3>2.2 在线：问题 → 带引用的回答</h3>
+<pre class="mermaid">flowchart TD
+  Q[问题 中/英] --&gt; U[问题理解 deepseek-chat&lt;br/&gt;题型 · 英文查询 · 点名论文 · 子查询]
+  U --&gt; R1[稠密 + 稀疏&lt;br/&gt;点名论文限定]
+  U --&gt; R2[子查询各自检索]
+  U --&gt; R3[编号直取 元素表]
+  U --&gt; R4[引用检索 参考文献表 + 引用段落]
+  U --&gt; R5[数值行 pg_trgm]
+  R1 --&gt; F[RRF 融合 → bge 重排]
+  R2 --&gt; F2[各自重排 → 轮流合并]
+  F --&gt; M[去重 · 配额 · 结构化命中排最前]
+  F2 --&gt; M
+  R3 --&gt; M
+  R4 --&gt; M
+  R5 --&gt; M
+  M --&gt; X[扩展：父块（方法/对比） · 图表附件 · 反向提及]
+  X --&gt; C[组装：按题型预算 5500/8000 真实 token&lt;br/&gt;去重合并 · 表格截断 · e 编号抬头]
+  C --&gt; G[Opus 生成 提示词 V2]
+  G --&gt; V[引用校验 V1–V6&lt;br/&gt;切论断 · 数值比对 · 判官 · 改写回写 · 缺引用]
+  V --&gt; O[回答 + trust + 缺引用率 + 证据]</pre>
+<table>
+<tr><th>步骤</th><th>输入 → 输出</th><th>关键参数</th></tr>
+<tr><td>问题理解</td><td>问题 → 题型、英文查询、子查询（≤ 4）、点名论文、引用对象、数值槽位</td><td>deepseek-chat，temperature 0，失败退回规则路由</td></tr>
+<tr><td>召回</td><td>英文查询 → 每路 100 条</td><td>稠密 + 稀疏；有数值/图表信号时加元素块一路</td></tr>
+<tr><td>融合重排</td><td>→ 前 50 进重排；子查询前 30</td><td>RRF k=60；bge-reranker-v2-m3</td></tr>
+<tr><td>结构化</td><td>编号 / 引用 / 数值行 → 排最前，不经重排</td><td>编号 ≤ 3、参考文献 ≤ 15、引用段落每篇 1、数值行 ≤ 5、整表 ≤ 3</td></tr>
+<tr><td>扩展</td><td>前 40 条 → 父块、附件、提及正文</td><td>附件 ≤ 3、提及正文 ≤ 2</td></tr>
+<tr><td>组装</td><td>→ <code>[eN]</code> 证据块 + prompt</td><td>预算 min(题型预算, 10000 − 系统 − 问题 − 1000)；快照可选</td></tr>
+<tr><td>生成</td><td>prompt → 回答</td><td>Opus；为空时换旧系统提示词重试一次</td></tr>
+<tr><td>校验</td><td>回答 + 证据 → 论断标签、trust、改写后的回答</td><td>阈值 0.75；改写只在改写后成立时采用</td></tr>
+</table>
+<h2>3. 逐日改动</h2>
+<svg viewBox="0 0 760 164" width="100%" role="img" aria-label="各阶段检索原文召回（口径见第 5 节，跨阶段只能近似比较）">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">各阶段检索原文召回（口径见第 5 节，跨阶段只能近似比较）</text>
+<rect x="590" y="5" width="12" height="12" fill="#9ca3af"/><text x="607" y="16" font-size="12" fill="#374151">中文</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">英文</text>
+<text x="182" y="51" font-size="12.5" text-anchor="end" fill="#374151">第 6 天续 前</text>
+<rect x="190" y="34" width="379.5" height="11" rx="2" fill="#9ca3af"/>
+<text x="574.5" y="44" font-size="11.5" fill="#374151">0.76</text>
+<rect x="190" y="47" width="387.0" height="11" rx="2" fill="#2563eb"/>
+<text x="582.0" y="57" font-size="11.5" fill="#374151">0.77</text>
+<text x="182" y="91" font-size="12.5" text-anchor="end" fill="#374151">第 6 天续 后</text>
+<rect x="190" y="74" width="472.5" height="11" rx="2" fill="#9ca3af"/>
+<text x="667.5" y="84" font-size="11.5" fill="#374151">0.94</text>
+<rect x="190" y="87" width="480.0" height="11" rx="2" fill="#2563eb"/>
+<text x="675.0" y="97" font-size="11.5" fill="#374151">0.96</text>
+<text x="182" y="131" font-size="12.5" text-anchor="end" fill="#374151">第 7 天（引用题计分）</text>
+<rect x="190" y="114" width="475.0" height="11" rx="2" fill="#9ca3af"/>
+<text x="670.0" y="124" font-size="11.5" fill="#374151">0.95</text>
+<rect x="190" y="127" width="465.0" height="11" rx="2" fill="#2563eb"/>
+<text x="660.0" y="137" font-size="11.5" fill="#374151">0.93</text>
+</svg>
+<p>每天四栏：遇到的问题 → 做法 → 结果 → 提交。中英数字写作「中 / 英」。</p>
+<h3>第 0–1 天：环境与语料（11-27）</h3>
+<ul>
+<li><strong>问题</strong>：没有评测语料；MinerU 图表题注挂错、子图被拆散。</li>
+<li><strong>做法</strong>：20 篇长上下文方向论文（核心 + 干扰）；MinerU 云解析；题注修复起步。</li>
+<li><strong>结果</strong>：20 篇解析存档（本地 + RustFS）。</li>
+<li><strong>提交</strong>：<code>7e02c69</code>、<code>3a47df2</code>、<code>660e2e2</code>。</li>
+</ul>
+<h3>第 2 天：解析质检与基准线 parse-v1（11-28）</h3>
+<ul>
+<li><strong>问题</strong>：人工抽查 5 篇：双栏页多图被并成一张、题注挂错、两张表识别成一张。</li>
+<li><strong>做法</strong>：按 layout 坐标还原题注；子图合并规则；正文误当题注时还回正文；12 条规则检查；只看图表三项的 LLM 判官（deepseek-chat）。</li>
+<li><strong>结果</strong>：规则检查 12 通过 / 8 警告 / 0 不合格；判官与人工：图的拆合、题注配对 5/5，表格结构 3/5（表格仍以人工为准）。基准线 <code>eval/standards/parse_v1.md</code>。</li>
+<li><strong>提交</strong>：<code>90ff67d</code>、<code>aafd993</code>。</li>
+</ul>
+<h3>第 3 天：切分 v2（11-29）</h3>
+<ul>
+<li><strong>问题</strong>：v1 切出 1480 个子块，其中 1033 个 &lt; 150 token，小数被切断，公式和说明句分离，表格混在正文里。</li>
+<li><strong>做法</strong>：结构化切分器 v2（不调 LLM）：父子块、公式内联、图表进元素表 + 题注占位；共用分句函数。</li>
+<li><strong>结果</strong>：子块 1480 → 842，&lt; 150 token 的 1033 → 110，小数切断 0，正文全覆盖。</li>
+<li><strong>提交</strong>：<code>6f05865</code>。</li>
+</ul>
+<h3>第 4 天：存储与入库（11-30）</h3>
+<ul>
+<li><strong>问题</strong>：入库只写向量，父块、元素、参考文献、数值行、引用图都没有地方放。</li>
+<li><strong>做法</strong>：7 步入库编排；Postgres 4 张文档表；Qdrant payload 与稀疏 IDF；Neo4j 改成 Work 节点；数值行带取值条件。</li>
+<li><strong>结果</strong>：见 2.1 的规模数字。</li>
+<li><strong>提交</strong>：<code>81c698d</code>。</li>
+</ul>
+<h3>第 5 天：检索评测框架与第一份基线（12-01）</h3>
+<ul>
+<li><strong>问题</strong>：没有检索指标；按切块 id 判召回在两种切分之间不可比。</li>
+<li><strong>做法</strong>：按解析块判召回、同预算比较；MRR / nDCG / 冗余率；失败分析。</li>
+<li><strong>结果</strong>（2000 token 预算，后来证明这个预算无依据）：v1 0.410 / 0.477，v2 0.483 / 0.597。前 50 候选已有 88% / 94% 的标准证据，<strong>瓶颈在排序和装箱</strong>；中文弱于英文 7–12 点。</li>
+<li><strong>提交</strong>：<code>d890f5b</code>。</li>
+</ul>
+<h3>第 6 天：路由与检索流水线（12-02 上午）</h3>
+<ul>
+<li><strong>问题</strong>：意图路由只有正则；问「表 3」只能靠相似度碰运气；点名论文时其他论文占预算。</li>
+<li><strong>做法</strong>：新检索流水线 <code>core/retrieval/pipeline.py</code>，9 个开关（翻译、编号直取、L3 检索、层级控制、去重、配额、父块、附件、反向提及），全关时与基线逐题一致。</li>
+<li><strong>结果</strong>：最好组合 0.543 / 0.651（2000t）；编号直取、反向提及、附件有效；父块在 2000t 下是负收益。发现 2000 token 预算无依据。</li>
+<li><strong>提交</strong>：<code>31eb0a4</code> 的前一个提交。</li>
+</ul>
+<h3>第 6 天续：问题理解与子查询（12-02 下午）</h3>
+<ul>
+<li><strong>问题</strong>：一个问题里有多个信息需求（对比题 = A + B；方法题 = 现象 → 原因 → 解法），概括段落分最高，真正回答单个需求的段落排在 20–60 名；中文问题少了一路。</li>
+<li><strong>做法</strong>：LLM 问题理解（题型、英文查询、子查询）；子查询各自检索后轮流合并；中文只用英文检索和重排；点名论文限定；父块只给方法 / 对比题；预算按题型 3500 / 5000（估算）。评测改为<strong>原文召回</strong>口径；建端到端评测。</li>
+<li><strong>结果</strong>：检索原文召回 0.759 / 0.774 → 0.945 / 0.960；端到端要点覆盖 0.81 / 0.81（全关）→ 0.88 / 0.90。引用题仍只有 0.17 / 0.38。</li>
+<li><strong>提交</strong>：<code>31eb0a4</code>；问题理解小修 <code>67c2fe9</code>（事实题误判成方法题 7/10 → 4/10）。</li>
+</ul>
+<h3>第 7 天：引用检索与数值行（12-03）</h3>
+<ul>
+<li><strong>问题</strong>：引用题的标准证据是参考文献条目，参考文献不切块、不进向量库，检索不可能找到；数值行一路用整句问题 ILIKE，形同虚设。</li>
+<li><strong>做法</strong>：问题理解多抽「引用对象」「数值槽位」；引用检索直接查参考文献表，带上引用段落（每篇 1 段）；数值行按槽位 pg_trgm 查询并带整表；模式 B（沿引用图扩展）做成开关、默认关。</li>
+<li><strong>结果</strong>：检索原文召回 0.859 / 0.824 → 0.950 / 0.930（引用题从此计分）；端到端 0.96 / 0.96，引用题 0.33 / 0.38 → 0.92 / 0.88；误拒 0.06 → 0。数值行没有测出提升（数值题本来就是 1.00）。</li>
+<li><strong>提交</strong>：<code>1ca39b2</code>。</li>
+</ul>
+<h3>第 8 天：过滤、拒答、上下文组装、生成（12-03）</h3>
+<ul>
+<li><strong>问题</strong>：没有上下文组装（证据直接拼接，没有页码、论文名）；拒答阈值从没标定过；提示词没写清「答一部分 + 说明没有」。</li>
+<li><strong>做法</strong>：上下文组装（预算取 min(题型, 上限)、去重、同块合并、表格截断、抬头）、快照；拒答阈值标定；提示词 V2；模型分档（问答 / 研究 / 判官不同厂商）。</li>
+<li><strong>结果</strong>：端到端 0.97 / 0.97、误拒 0、不可答 8/8；输入 token 少约 5%。拒答阈值 0.95 时收益 0、误拒 1 次 → <strong>默认关</strong>。</li>
+<li><strong>提交</strong>：<code>a483dbe</code>。</li>
+</ul>
+<h3>第 9 天：引用校验 V1–V6、判官校准、评测口径加固（12-03 → 12-04）</h3>
+<ul>
+<li><strong>问题</strong>：引用校验把中文句号后的 <code>[e1]</code> 分到下一句、把论文自己的 <code>[3]</code> 当证据编号；数字只做字符串相等；改写结果没写回答案（bug）；不带引用的句子不扣分。判官从没和人工对过。调参集即验收集。问题理解的不确定性让检索召回单次波动 ±0.07。</li>
+<li><strong>做法</strong>：V1–V6（见 1.3）；冻结问题理解（评测确定性）；留出集 12 道（换提示词、换论文出题，代码核对后分层随机抽）；人工判定 70 条，两轮调判官提示词。</li>
+<li><strong>结果</strong>：要点覆盖 0.97 / 0.96；引用可信度新口径 0.89 / 0.86（旧口径 0.95 / 0.95）；缺引用率 0.06 / 0.09；改写后要点不降（D3：改写默认开）。判官未达合格线、偏严（第 5 节）。</li>
+<li><strong>提交</strong>：<code>d7aab3c</code>。</li>
+</ul>
+<h3>第 10 天：消融、定稿、MVP 对比（12-04）</h3>
+<ul>
+<li><strong>问题</strong>：原计划的消融 X1–X8 是第 0 天写的，架构已经变了；token 预算一直按估算执行，没核对过真实值；没有同口径的「MVP → 最终」对比。</li>
+<li><strong>做法</strong>：</li>
+<li class="sub">消融只评检索（冻结理解 → 确定性），事先定采纳规则（中英都 +0.02 且变差 ≤ 变好的一半）。</li>
+<li class="sub">最终配置写成 <code>final.yaml</code>，单测保证与代码一致。</li>
+<li class="sub">按网关返回的实际 token 校准预算口径。</li>
+<li class="sub">在提交 <code>3dca452</code> 的代码上原样重放 MVP，与最终方案同尺对比。</li>
+<li><strong>结果</strong>：</li>
+<li class="sub">消融：<strong>没有一项过线</strong>（见下表）；检索维持第 8 天方案。</li>
+<li class="sub">实际 token ≈ 估算 × 1.53；预算改为真实口径 5500 / 8000、上限 10000（用户定）。</li>
+<li class="sub">MVP → 最终：见第 1 节。</li>
+</ul>
+<table>
+<tr><th>消融项</th><th>原文召回变化（中 / 英）</th><th>变好 / 变差</th><th>结论</th></tr>
+<tr><td>X0 切分器 v1</td><td>−0.150 / −0.147</td><td>4 / 14</td><td>不采纳：v1 不填 kind / label，数值行和编号直取用不上</td></tr>
+<tr><td>X2 子块目标 250</td><td>+0.015 / +0.008</td><td>2 / 0</td><td>未过线（方向正、无变差）</td></tr>
+<tr><td>X2 子块目标 350 / 450</td><td>有升有降</td><td>2 / 4；5 / 4</td><td>不采纳</td></tr>
+<tr><td>当前代码重切（表格补行名）</td><td>−0.020 / 0</td><td>0 / 2</td><td>不采纳</td></tr>
+<tr><td>X4 LLM 上下文前缀</td><td>0 / 0</td><td>0 / 0</td><td>不采纳（842 次 deepseek 调用无收益）</td></tr>
+<tr><td>X6 Qwen3-Embedding-4B</td><td>0 / −0.010</td><td>0 / 1</td><td>不采纳</td></tr>
+<tr><td>X7 Qwen3-Reranker-4B</td><td>−0.004 / +0.002</td><td>5 / 7</td><td>不采纳</td></tr>
+<tr><td>X7 不重排</td><td>−0.040 / −0.038</td><td>5 / 10</td><td>不采纳：重排必须保留</td></tr>
+<tr><td>X8 预算 × 0.7 / × 1.3</td><td>−0.05 / −0.06；+0.01 / +0.02</td><td>1 / 7；3 / 0</td><td>不采纳</td></tr>
+</table>
+<svg viewBox="0 0 760 292" width="100%" role="img" aria-label="第 10 天消融：原文召回相对基线的变化">
+<text x="0" y="16" font-size="14" font-weight="600" fill="#1f2937">第 10 天消融：原文召回相对基线的变化</text>
+<rect x="590" y="5" width="12" height="12" fill="#f59e0b"/><text x="607" y="16" font-size="12" fill="#374151">中文</text>
+<rect x="665" y="5" width="12" height="12" fill="#2563eb"/><text x="682" y="16" font-size="12" fill="#374151">英文</text>
+<line x1="245.3" y1="28" x2="245.3" y2="274" stroke="#d1d5db" stroke-dasharray="3 3"/>
+<text x="245.3" y="288" font-size="11" text-anchor="middle" fill="#6b7280">−0.15</text>
+<line x1="444.4" y1="28" x2="444.4" y2="274" stroke="#d1d5db" stroke-dasharray="3 3"/>
+<text x="444.4" y="288" font-size="11" text-anchor="middle" fill="#6b7280">−0.02</text>
+<line x1="505.6" y1="28" x2="505.6" y2="274" stroke="#d1d5db" stroke-dasharray="3 3"/>
+<text x="505.6" y="288" font-size="11" text-anchor="middle" fill="#6b7280">+0.02 采纳线</text>
+<line x1="475.0" y1="28" x2="475.0" y2="274" stroke="#d1d5db"/>
+<text x="475.0" y="288" font-size="11" text-anchor="middle" fill="#6b7280">0</text>
+<text x="222" y="47" font-size="12.5" text-anchor="end" fill="#374151">X0 切分器 v1</text>
+<rect x="245.3" y="34" width="229.7" height="9" fill="#f59e0b"/>
+<rect x="249.9" y="44" width="225.1" height="9" fill="#2563eb"/>
+<text x="222" y="73" font-size="12.5" text-anchor="end" fill="#374151">X2 子块 250</text>
+<rect x="475.0" y="60" width="23.0" height="9" fill="#f59e0b"/>
+<rect x="475.0" y="70" width="12.2" height="9" fill="#2563eb"/>
+<text x="222" y="99" font-size="12.5" text-anchor="end" fill="#374151">重切（表格补行名）</text>
+<rect x="444.4" y="86" width="30.6" height="9" fill="#f59e0b"/>
+<rect x="475.0" y="96" width="1.5" height="9" fill="#2563eb"/>
+<text x="222" y="125" font-size="12.5" text-anchor="end" fill="#374151">X4 LLM 前缀</text>
+<rect x="475.0" y="112" width="1.5" height="9" fill="#f59e0b"/>
+<rect x="475.0" y="122" width="1.5" height="9" fill="#2563eb"/>
+<text x="222" y="151" font-size="12.5" text-anchor="end" fill="#374151">X6 Qwen3-Embedding</text>
+<rect x="475.0" y="138" width="1.5" height="9" fill="#f59e0b"/>
+<rect x="459.7" y="148" width="15.3" height="9" fill="#2563eb"/>
+<text x="222" y="177" font-size="12.5" text-anchor="end" fill="#374151">X7 Qwen3-Reranker</text>
+<rect x="468.9" y="164" width="6.1" height="9" fill="#f59e0b"/>
+<rect x="475.0" y="174" width="3.1" height="9" fill="#2563eb"/>
+<text x="222" y="203" font-size="12.5" text-anchor="end" fill="#374151">X7 不重排</text>
+<rect x="413.8" y="190" width="61.2" height="9" fill="#f59e0b"/>
+<rect x="416.8" y="200" width="58.2" height="9" fill="#2563eb"/>
+<text x="222" y="229" font-size="12.5" text-anchor="end" fill="#374151">X8 预算 ×0.7</text>
+<rect x="396.9" y="216" width="78.1" height="9" fill="#f59e0b"/>
+<rect x="386.2" y="226" width="88.8" height="9" fill="#2563eb"/>
+<text x="222" y="255" font-size="12.5" text-anchor="end" fill="#374151">X8 预算 ×1.3</text>
+<rect x="475.0" y="242" width="12.2" height="9" fill="#f59e0b"/>
+<rect x="475.0" y="252" width="27.6" height="9" fill="#2563eb"/>
+</svg>
+<ul>
+<li><strong>消融为什么都没收益</strong>：候选池召回已经 0.99–1.00，召回端的改动（切分、前缀、嵌入模型）只改变候选顺序，不改变重排后装进预算的内容；剩下的 5–7 点损失在「重排排序 + 预算装箱」，集中在方法 / 对比 / 综述题。</li>
+<li><strong>提交</strong>：<code>90ad815</code>（消融、final.yaml、预算口径）。MVP 对比的脚本（<code>eval/e2e/mvp_e2e.py</code>、<code>../mvp_3dca452/mvp_replay.py</code>）未提交。</li>
+</ul>
+<h2>4. 取舍与否决的方案</h2>
+<table>
+<tr><th>主题</th><th>选了什么</th><th>放弃了什么</th><th>依据</th></tr>
+<tr><td>拒答</td><td>阈值关，靠提示词</td><td>重排分阈值拒答</td><td>重排分只看「相关」不看「有没有答案」：可答题第一名中位 0.995，「论文没报告」的不可答题 0.96–0.99；0.95 时收益 0、误拒 1 次</td></tr>
+<tr><td>预算</td><td>按题型 5500 / 8000（真实 token）</td><td>第 5 天的 2000t；估算口径 3500 / 5000</td><td>2000t 无依据；真实 token ≈ 估算 × 1.53，按估算标的数字一直偏小。改用真实口径后数字对得上实际计费</td></tr>
+<tr><td>父块</td><td>只给方法 / 对比题</td><td>所有题型</td><td>第 6 天续消融：按题型 +3 点，所有题型 −8 点</td></tr>
+<tr><td>中文问题</td><td>只用英文查询检索与重排</td><td>中英双路</td><td>中文 0.776 → 0.861；语料是英文，稀疏检索是英文词法</td></tr>
+<tr><td>切分</td><td>v2，不调 LLM，只加章节路径前缀</td><td>v1；LLM 上下文前缀</td><td>X0：v1 −0.15；X4：LLM 前缀 0 变化</td></tr>
+<tr><td>子块长度</td><td>维持 150–450</td><td>250 / 350 / 450</td><td>X2 都没过线；250 方向正但只 +0.015 / +0.008</td></tr>
+<tr><td>嵌入 / 重排模型</td><td>bge-m3 / bge-reranker-v2-m3</td><td>Qwen3-Embedding-4B / Qwen3-Reranker-4B</td><td>X6、X7 无收益</td></tr>
+<tr><td>数值行</td><td>保留，不补抽缺的表</td><td>删掉；补抽 RULER Table 11 等</td><td>现有题上测不出提升，但能取到正确表格时有用；补抽是个别表的工程活</td></tr>
+<tr><td>模式 B（引用图扩展）</td><td>开关保留、默认关</td><td>默认开</td><td>现有题都点名了论文，一次都没触发，无法评测</td></tr>
+<tr><td>改写回写</td><td>默认开</td><td>只标黄不改</td><td>第 9 天：改写后要点覆盖不降（0.97 / 0.96 不变）</td></tr>
+<tr><td>生成 temperature</td><td>不改（网关只接受 1）</td><td>显式改 1</td><td>结果相同，没有提升（用户 12-03 定）</td></tr>
+<tr><td>模型</td><td>Opus 生成、deepseek-chat 理解 / 判官 / 批量</td><td>DeepSeek V4 Pro</td><td>用户 12-02 定；判官必须与生成不同厂商</td></tr>
+<tr><td>质检门禁</td><td>上传与切分质检暂不做</td><td>上传时规则检查不合格就拒收</td><td>用户 11-29 定</td></tr>
+<tr><td>判官</td><td>两轮后停止调整，如实记误差</td><td>继续调提示词</td><td>再调就是在 70 条样本上过拟合</td></tr>
+<tr><td>线上配置</td><td>代码默认方案，<code>final.yaml</code> 只服务复现</td><td>线上读 YAML</td><td>少一个线上故障点；单测保证两者一致（D4）</td></tr>
+<tr><td>消融范围</td><td>只评检索，过线才做端到端</td><td>每项都做端到端</td><td>冻结理解后检索是确定性的，端到端有生成噪声且贵</td></tr>
+<tr><td>Q2 人工挑题</td><td>不做，改用调参集 + 留出集</td><td>用户从 40 道里挑 16 道</td><td>D6；留出集更能回答「是否过拟合」</td></tr>
+</table>
+<h2>5. 评测方法与口径的演变</h2>
+<table>
+<tr><th>时间</th><th>变化</th><th>对数字可比性的影响</th></tr>
+<tr><td>第 5 天</td><td>召回按<strong>解析块</strong>判定（不按切块 id），同预算比较</td><td>v1 / v2 首次可比</td></tr>
+<tr><td>第 6 天续</td><td>主口径改为<strong>原文召回</strong>：标准证据的引文被上下文里出现的 5 词片段覆盖 ≥ 60% 即算</td><td>与第 5 天的数字不能直接比</td></tr>
+<tr><td>第 6 天续</td><td>删 location-01、citation-02（标准证据有误）</td><td>题数 38</td></tr>
+<tr><td>第 7 天</td><td>参考文献条目算可达，引用题开始计分</td><td>第 7 天前后的总召回不能直接比</td></tr>
+<tr><td>第 8 天</td><td>拒答统计改用判官「说明没有」；证据改名 e0… 后召回按原始证据算</td><td>—</td></tr>
+<tr><td>第 9 天</td><td><strong>冻结问题理解</strong>：检索评测变成确定性（之前单次波动 ±0.07）</td><td>之前的消融差距 &lt; 0.07 的结论要打折扣</td></tr>
+<tr><td>第 9 天</td><td>引用可信度新口径：缺引用的事实句计入分母</td><td>新口径比旧口径低约 0.06</td></tr>
+<tr><td>第 9 天</td><td>判官 temperature 0、cite-v3 / kp-v3</td><td>与第 8 天及以前的端到端数字只能近似比较</td></tr>
+<tr><td>第 9 天</td><td><strong>留出集</strong>：12 道，从未用于调参</td><td>第一次能回答「是否过拟合」</td></tr>
+<tr><td>第 10 天</td><td>记录网关返回的<strong>实际输入 token</strong></td><td>发现预算一直是估算口径（真实 ≈ × 1.53）</td></tr>
+<tr><td>第 10 天</td><td><strong>MVP 同口径重放</strong>：同题、同生成、同判官</td><td>唯一可以直接相减的「MVP → 最终」</td></tr>
+</table>
+<p><strong>判官校准结果</strong>（<code>eval/standards/judge_v1.md</code>）：</p>
+<table>
+<tr><th>判官</th><th>样本二分类一致率</th><th>κ</th><th>按真实分布加权的一致率</th><th>方向</th></tr>
+<tr><td>引用判官 cite-v3</td><td>0.70（去掉旧切分产物 0.74）</td><td>0.26（0.34）</td><td>0.84–0.87</td><td>偏严</td></tr>
+<tr><td>要点判官 kp-v3</td><td>0.77</td><td>0.13</td><td>0.97</td><td>偏严</td></tr>
+</table>
+<ul>
+<li>合格线（二分类 ≥ 0.85 且 κ ≥ 0.6）<strong>都没达到</strong>。分歧大多是人工判支持 / 覆盖、判官判部分或不支持，所以端到端分数是<strong>保守下界</strong>。</li>
+<li>κ 低主要因为分布太偏：人工九成以上判正类，反例绝对数少。</li>
+<li>两个判官都看不出「说得比证据多」（去掉「只」「仅」、把带条件的结论说成无条件），这一侧判官偏宽，真实分布里少见。</li>
+<li>人工 1 人判 70 条，标错 1 条（<code>B-comparison-01-zh-2</code>，已复核改正）。</li>
+</ul>
+<h2>6. 技术债与遗留（按影响排序）</h2>
+<table>
+<tr><th>#</th><th>问题</th><th>影响</th><th>建议做法</th></tr>
+<tr><td>1</td><td><strong>网关 content_filter 返回空回答</strong>：最终方案 2/38、MVP 原样 10/38；与系统提示词措辞 + 长证据有关，换措辞后此消彼长</td><td>每 20–50 次有 1 次空回答；兜底（换旧系统提示词）只救回一部分</td><td>兜底再加一级：把系统提示词并进用户消息（MVP 对比中实测有效）；记录 finish_reason 并报警</td></tr>
+<tr><td>2</td><td><strong>检索对调参题过拟合</strong>：留出集召回 0.87（中文 0.78），引用题 0.50、对比题 0.67</td><td>新问题的检索质量比报告的调参集数字差</td><td>扩充留出集；针对引用题看「引用对象没抽出来」的情况</td></tr>
+<tr><td>3</td><td><strong>重排 + 装箱是剩余瓶颈</strong>：候选池召回 0.99–1.00，最终 0.93–0.95</td><td>方法 / 对比 / 综述题仍差 5–7 点</td><td>按子查询分配预算名额；X9 自动合并相邻子块</td></tr>
+<tr><td>4</td><td><strong>判官未校准</strong>：两个判官都偏严，κ 低</td><td>绝对分数是下界；对「说得比证据多」偏宽</td><td>换更强的判官（不同厂商）；扩大人工样本，特别是反例</td></tr>
+<tr><td>5</td><td><strong>问题理解不确定</strong>：deepseek-chat 在 temperature 0 下输出仍会变</td><td>线上同一问题检索结果会变（评测已用冻结规避）</td><td>线上按问题缓存理解结果；或换确定性更好的模型</td></tr>
+<tr><td>6</td><td><strong>新预算 5500 / 8000 只跑了英文 1 次</strong>；中文、3 次运行未做；token 校准系数单次误差 ±25%</td><td>新预算的稳定性未充分验证</td><td>跑中文 + 多次运行；若网关提供分词接口，改用真实计数</td></tr>
+<tr><td>7</td><td><strong>MVP → 最终的累加消融 R1–R6 未跑</strong></td><td>只知道总提升，不知道每一步各贡献多少</td><td>按第 9-10 天方案第 9 节的阶梯跑（约 230 次 Opus，英文）</td></tr>
+<tr><td>8</td><td>数值行入库缺表（RULER Table 11、LongBench Table 1）、槽位与表格写法对不上</td><td>数值行一路在现有题上测不出贡献</td><td>补抽缺的表；槽位匹配放宽</td></tr>
+<tr><td>9</td><td>模式 B（引用图扩展）没有评测题</td><td>开关的效果未知</td><td>加不点名论文的综述 / 引用题</td></tr>
+<tr><td>10</td><td>拒答只靠提示词，<code>refused</code> 字段基本不为真</td><td>下游无法按字段区分拒答</td><td>用判官或规则在生成后标注</td></tr>
+<tr><td>11</td><td>MVP 对比只是近似「原始线」的一处：上下文前缀用 deepseek 生成（MVP 默认 Haiku），表格一路未建（MVP 的整句 ILIKE 实际不命中）</td><td>对比结论不受影响，但不是逐字节重放</td><td>在报告中注明即可</td></tr>
+<tr><td>12</td><td>其他：v1 切分不填 kind / label；X10 LLM 辅助（公式说明、章节卡片）未做；Windows 下 psycopg 事件循环；<code>missing_works</code> 未接到 <code>/query</code>；4.2b 引用标记抽查未做；前端缺引用标黄未做；11 个 API / 计费测试因数据库连接失败</td><td>局部</td><td>逐项处理</td></tr>
+</table>
+<h2>7. 复现</h2>
+<pre><code>uv run pytest -q</code></pre>
+<pre><code>uv run python -m eval.retrieval.ablation_day10 run</code></pre>
+<pre><code>uv run python -m eval.e2e.e2e_eval --configs final --langs en --run 1 --tag r7_en</code></pre>
+<pre><code>uv run python -m eval.e2e.e2e_eval --configs final --langs en --run 1 --tag r7_en_holdout --questions eval/reports/questions/holdout.jsonl</code></pre>
+<pre><code>uv run python -m eval.e2e.mvp_e2e</code></pre>
+<pre><code>uv run python -m eval.e2e.judge_calib agree --rejudge</code></pre>
+<ul>
+<li>MVP 重放（检索部分）在提交 <code>3dca452</code> 的 worktree 里：<code>git worktree add --detach ../mvp_3dca452 3dca452</code>，再在该目录用主仓库的虚拟环境运行 <code>mvp_replay.py index</code> 与 <code>mvp_replay.py retrieve</code>（结果写回主仓库 <code>eval/reports/mvp/</code>）。</li>
+<li>所有 LLM 调用都有缓存（<code>eval/reports/retrieval/.cache/</code>），重跑不重复计费；生成的第 N 次运行单独缓存（<code>--run N</code>）。</li>
+<li>报告位置：检索消融 <code>eval/reports/retrieval/day10_ablation_2026-12-04.md</code>；端到端 <code>eval/reports/e2e/batch_r0_en*.md</code>、<code>batch_r7_en*.md</code>；判官 <code>eval/reports/judge/agreement_2026-12-04.md</code>。</li>
+</ul>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad: true, theme: "neutral"});
+</script>
+</body>
+</html>

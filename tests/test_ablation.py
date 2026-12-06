@@ -1,7 +1,7 @@
 from core.adapters.fakes import FakeLLM
 from core.container import build_container
-from eval.ablation import ABLATION_MATRIX, run_ablation
-from eval.dataset import EvalExample
+from eval.common.dataset import EvalExample
+from eval.legacy.ablation import ABLATION_MATRIX, run_ablation
 
 
 def test_matrix_is_monotonic():

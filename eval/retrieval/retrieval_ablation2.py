@@ -1,8 +1,8 @@
 """检索消融：第 6 天续（问题理解、只用英文、点名论文限定、子查询、父块按题型、附件上限）
 + 第 7 天（引用检索、数值行、模式 B）。
 
-    python -m eval.retrieval_ablation2
-    python -m eval.retrieval_ablation2 --qids citation-01 numeric-02 --configs day6b final
+    python -m eval.retrieval.retrieval_ablation2
+    python -m eval.retrieval.retrieval_ablation2 --qids citation-01 numeric-02 --configs day6b final
 
 与第 6 天消融的区别：
 - 证据预算按题型（事实/数值/位置/引用 3500，方法/对比/综述 5000），另附 3500、5000 固定预算；
@@ -36,12 +36,12 @@ from core.retrieval.pipeline import (
     pack,
 )
 from core.text.tokens import estimate_tokens
-from eval import metrics
-from eval.dataset import RetrievalExample, load_candidates
-from eval.frozen import FrozenUnderstandingLLM
-from eval.library import fetch_aliases
-from eval.retrieval_ablation import CachedLLM, _cov, load_pg_stores
-from eval.retrieval_eval import (
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.frozen import FrozenUnderstandingLLM
+from eval.common.library import fetch_aliases
+from eval.retrieval.retrieval_ablation import CachedLLM, _cov, load_pg_stores
+from eval.retrieval.retrieval_eval import (
     CACHE,
     CORPUS_COLLECTION,
     OUT,

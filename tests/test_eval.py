@@ -2,9 +2,9 @@ import pytest_asyncio
 
 from core.adapters.fakes import FakeLLM
 from core.container import build_container
-from eval import metrics
-from eval.dataset import EvalExample
-from eval.runner import run_suite
+from eval.common import metrics
+from eval.common.dataset import EvalExample
+from eval.legacy.runner import run_suite
 
 
 def test_recall_at_k():

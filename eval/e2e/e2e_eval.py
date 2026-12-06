@@ -1,7 +1,7 @@
 """端到端批量评测：检索 → 生成 → 引用校验 → 要点判分 / 拒答判定。
 
-    python -m eval.e2e_eval                         # 三组配置 × 全部题 × 中英
-    python -m eval.e2e_eval --configs new --qids method-04 unanswerable-03
+    python -m eval.e2e.e2e_eval                         # 三组配置 × 全部题 × 中英
+    python -m eval.e2e.e2e_eval --configs new --qids method-04 unanswerable-03
 
 配置：
 - day6_base：第 6 天流水线开关全关（等同 MVP 原检索），按题型预算
@@ -37,13 +37,14 @@ from core.retrieval.context import ANSWER_RESERVE, CONTEXT_CAP, assemble
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline, pack
 from core.retrieval.snapshot import render_snapshot
 from core.verify.citation import CitationVerifier
-from eval import metrics
-from eval.dataset import RetrievalExample, load_candidates
-from eval.final_config import load_final
-from eval.frozen import FrozenUnderstandingLLM
-from eval.library import fetch_aliases
-from eval.retrieval_ablation import CachedLLM, load_pg_stores
-from eval.retrieval_eval import (
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.final_config import load_final
+from eval.common.frozen import FrozenUnderstandingLLM
+from eval.common.library import fetch_aliases
+from eval.common.paths import EVAL_DIR
+from eval.retrieval.retrieval_ablation import CachedLLM, load_pg_stores
+from eval.retrieval.retrieval_eval import (
     CACHE,
     CORPUS_COLLECTION,
     QUESTIONS,
@@ -56,8 +57,8 @@ from eval.retrieval_eval import (
     save_cache,
 )
 
-OUT = Path(__file__).parent / "reports" / "e2e"
-SNAP = Path(__file__).parent / "reports" / "context"  # 第 8 天：每题上下文快照
+OUT = EVAL_DIR / "reports" / "e2e"
+SNAP = EVAL_DIR / "reports" / "context"  # 第 8 天：每题上下文快照
 GEN_MODEL = prompt_model()  # 快速问答生成（第 8 天起按 SL_QA_MODEL，默认 Opus）
 JUDGE_MODEL = judge_id(GEN_MODEL)  # 判分 / 校验 / 问题理解；与生成不同厂商
 INVALID_UNANSWERABLE = {"unanswerable-01"}
@@ -364,8 +365,9 @@ def render(rows: list[dict[str, Any]]) -> str:
 
 def _variant_parts(variant: str) -> tuple[dict[str, Any], dict[str, set[str]]]:
     """`day8@<变体>`：X0 v1 切分（集合 eval_v1_bgem3），或第 10 天检索消融的变体
-    （`eval.ablation_day10.VARIANTS`，以及重排 qwen3rr / norr）。父块、元素表读本地切分文件。"""
-    from eval import ablation_day10 as ab
+    （`eval.retrieval.ablation_day10.VARIANTS`，以及重排 qwen3rr / norr）。
+    父块、元素表读本地切分文件。"""
+    from eval.retrieval import ablation_day10 as ab
 
     rr: Any = RecordingReranker(SiliconFlowReranker(), CACHE / "rerank.json")
     emb: Any = CachedEmbedder(SiliconFlowEmbedder(), CACHE / "embed.json")

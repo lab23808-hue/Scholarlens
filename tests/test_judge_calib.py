@@ -1,4 +1,4 @@
-from eval.judge_calib import CITE_LABELS, _kappa, _section
+from eval.e2e.judge_calib import CITE_LABELS, _kappa, _section
 
 
 def test_kappa_perfect_and_chance():

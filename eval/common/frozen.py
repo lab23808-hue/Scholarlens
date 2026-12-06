@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from core.retrieval.understand import UNDERSTAND_PROMPT
-from eval.retrieval_eval import _key, load_cache, save_cache
+from eval.common.paths import EVAL_DIR
+from eval.retrieval.retrieval_eval import _key, load_cache, save_cache
 
-ROOT = Path(__file__).resolve().parent
+ROOT = EVAL_DIR
 FROZEN = Path(os.environ.get("SL_EVAL_FROZEN", ROOT / "reports" / "understand" / "frozen.json"))
 _MARK = UNDERSTAND_PROMPT.split("\n", 1)[0]
 

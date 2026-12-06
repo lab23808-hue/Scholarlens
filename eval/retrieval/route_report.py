@@ -1,7 +1,7 @@
 """路由报告（第 6 天 6.1/6.2）：意图与信号的准确率、混淆矩阵、逐题对照。
 
-    python -m eval.route_report                 # 生成 eval/reports/router.html
-    python -m eval.route_report "表 3 里 YaRN 的困惑度"   # 命令行看单条路由结果
+    python -m eval.retrieval.route_report                 # 生成 eval/reports/router.html
+    python -m eval.retrieval.route_report "表 3 里 YaRN 的困惑度"   # 命令行看单条路由结果
 
 标准答案：候选题自带的 intent / signals / papers（中、英两个问法各算一条），
 加上方案附录 A.3 的边界用例（只有标准意图）。预测和标准不一致的行标红。
@@ -13,13 +13,13 @@ import html
 import json
 import sys
 from collections import Counter
-from pathlib import Path
 from typing import Any
 
 from core.retrieval.signals import RouteResult, route
-from eval.library import fetch_aliases, short_names
+from eval.common.library import fetch_aliases, short_names
+from eval.common.paths import EVAL_DIR
 
-ROOT = Path(__file__).parent
+ROOT = EVAL_DIR
 QUESTIONS = ROOT / "reports" / "questions" / "candidates.jsonl"
 GOLD = ROOT / "labels" / "route_gold.json"  # 按题目文字重标的标准（12-02），没有时用出题时的标注
 OUT = ROOT / "reports" / "router.html"

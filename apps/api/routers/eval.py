@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from eval.ablation import ABLATION_MATRIX
+from eval.legacy.ablation import ABLATION_MATRIX
 
 router = APIRouter()
 

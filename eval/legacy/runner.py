@@ -9,8 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from core.qa import QAService
-from eval import metrics
-from eval.dataset import EvalExample
+from eval.common import metrics
+from eval.common.dataset import EvalExample
 
 
 @dataclass

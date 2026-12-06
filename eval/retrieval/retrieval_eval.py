@@ -1,7 +1,7 @@
 """检索评测（第 5 天 5.1/5.2）：按解析块判定召回，v1/v2 切分在同一 token 预算下比较。
 
-    python -m eval.retrieval_eval                       # v1、v2 两个集合全量 + 对比表
-    python -m eval.retrieval_eval --chunkers v2 --qids fact-01 numeric-02   # 冒烟
+    python -m eval.retrieval.retrieval_eval                       # v1、v2 两个集合全量 + 对比表
+    python -m eval.retrieval.retrieval_eval --chunkers v2 --qids fact-01 numeric-02   # 冒烟
 
 流程：每道可答题的中、英两个问法各走一次 core 的 HybridRetriever（稠密 + 稀疏 → RRF →
 bge-reranker 重排；数值行、引用图两路不开），同时记下重排前（融合后前 50）和重排后的排序。
@@ -30,11 +30,12 @@ from core.domain import Evidence, Query
 from core.ingest.schema import PaperIR
 from core.retrieval.hybrid import HybridRetriever
 from core.text.tokens import estimate_tokens
-from eval import metrics
-from eval.corpus_cli import collection_name as corpus_collection_name
-from eval.dataset import RetrievalExample, load_candidates
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.paths import EVAL_DIR
+from eval.corpus_tools.corpus_cli import collection_name as corpus_collection_name
 
-ROOT = Path(__file__).parent
+ROOT = EVAL_DIR
 QUESTIONS = ROOT / "reports" / "questions" / "candidates.jsonl"
 CHUNKS = ROOT / "corpus" / "chunks"
 IR = ROOT / "corpus" / "ir"

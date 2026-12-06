@@ -1,13 +1,13 @@
 # ruff: noqa: E501  标注页的 HTML/CSS 与中文说明是长行，不折行
 """第 9 天 9.2–9.4：判官校准（抽样 → 标注页 → 一致率）。
 
-    uv run python -m eval.judge_calib sample              # 从端到端结果分层抽样，生成标注页
-    uv run python -m eval.judge_calib agree [标注 JSON]    # 人工判定与判官的一致率 → judge 报告
+    uv run python -m eval.e2e.judge_calib sample              # 从端到端结果分层抽样，生成标注页
+    uv run python -m eval.e2e.judge_calib agree [标注 JSON]    # 人工判定与判官的一致率 → judge 报告
 
 两类判官都要校准：
 - A 引用判官（core/adapters/llm_nli.py）：(论断, 所引证据) → supported / partial / unsupported；
   它决定引用可信度 trust；
-- B 要点判官（eval/e2e_eval.py 的 JUDGE_PROMPT）：(回答, 一条标准要点) → covered / partial / missing；
+- B 要点判官（eval/e2e/e2e_eval.py 的 JUDGE_PROMPT）：(回答, 一条标准要点) → covered / partial / missing；
   它决定主指标「要点覆盖」。
 
 抽样按判官的结论分层（各约 1/3），不按自然比例：判官大多判「支持」，按自然比例抽几乎全是支持，
@@ -30,10 +30,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from eval.dataset import load_candidates
-from eval.retrieval_eval import QUESTIONS
+from eval.common.dataset import load_candidates
+from eval.common.paths import EVAL_DIR
+from eval.retrieval.retrieval_eval import QUESTIONS
 
-ROOT = Path(__file__).resolve().parent
+ROOT = EVAL_DIR
 E2E = ROOT / "reports" / "e2e"
 OUT = ROOT / "reports" / "judge"
 LABELS = ROOT / "labels" / "judge"
@@ -48,7 +49,7 @@ POINT_LABELS = ("covered", "partial", "missing")
 def _latest_batch() -> Path:
     files = sorted(E2E.glob("batch_2*.json"))
     if not files:
-        raise SystemExit("没有端到端结果，先跑 python -m eval.e2e_eval --configs day8")
+        raise SystemExit("没有端到端结果，先跑 python -m eval.e2e.e2e_eval --configs day8")
     return files[-1]
 
 
@@ -392,9 +393,9 @@ async def _rejudge_async(data: dict[str, Any]) -> None:
     """用当前版本的两个判官重判同一批样本，结果按版本存进 samples.json。"""
     from core.adapters.llm_nli import JUDGE_VERSION, LLMJudgeNLI
     from core.adapters.multi_llm import MultiGatewayLLM
-    from eval.e2e_eval import JUDGE_MODEL, KP_JUDGE_VERSION, judge
-    from eval.retrieval_ablation import CachedLLM
-    from eval.retrieval_eval import CACHE
+    from eval.e2e.e2e_eval import JUDGE_MODEL, KP_JUDGE_VERSION, judge
+    from eval.retrieval.retrieval_ablation import CachedLLM
+    from eval.retrieval.retrieval_eval import CACHE
 
     rows = {
         (r["qid"], r["lang"]): r

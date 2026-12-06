@@ -3,9 +3,9 @@
 import json
 
 from core.ingest.schema import Block, PaperIR
-from eval import metrics
-from eval.dataset import RetrievalExample, load_candidates
-from eval.retrieval_eval import Ranking, _v1_section_blocks, score_ranking
+from eval.common import metrics
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.retrieval.retrieval_eval import Ranking, _v1_section_blocks, score_ranking
 
 COV = [{"p:b1"}, {"p:b2", "p:b3"}, {"p:b9"}, {"p:b3"}]
 

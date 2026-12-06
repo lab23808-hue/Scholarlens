@@ -8,8 +8,8 @@
 输出 `eval/reports/refusal/calib_<日期>.md`：两组分布 + 各候选阈值下的误拒率 /
 负例拦截率，并给出「误拒 ≤ 10% 的最高阈值」作为 τ_refuse 建议。
 
-    python -m eval.refusal_calib
-    python -m eval.refusal_calib --config day8   # 用当前默认方案（含第 8 天阈值）重算
+    python -m eval.e2e.refusal_calib
+    python -m eval.e2e.refusal_calib --config day8   # 用当前默认方案（含第 8 天阈值）重算
 """
 
 from __future__ import annotations
@@ -19,7 +19,6 @@ import asyncio
 import json
 import sys
 from datetime import date
-from pathlib import Path
 from statistics import quantiles
 from typing import Any
 
@@ -28,11 +27,12 @@ from core.adapters.qdrant_store import QdrantVectorStore
 from core.adapters.siliconflow import SiliconFlowEmbedder, SiliconFlowReranker
 from core.llm.catalog import judge_id, prompt_model
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline
-from eval.dataset import RetrievalExample, load_candidates
-from eval.frozen import FrozenUnderstandingLLM
-from eval.library import fetch_aliases
-from eval.retrieval_ablation import CachedLLM, load_pg_stores
-from eval.retrieval_eval import (
+from eval.common.dataset import RetrievalExample, load_candidates
+from eval.common.frozen import FrozenUnderstandingLLM
+from eval.common.library import fetch_aliases
+from eval.common.paths import EVAL_DIR
+from eval.retrieval.retrieval_ablation import CachedLLM, load_pg_stores
+from eval.retrieval.retrieval_eval import (
     CACHE,
     CORPUS_COLLECTION,
     QUESTIONS,
@@ -41,7 +41,7 @@ from eval.retrieval_eval import (
     collection_name,
 )
 
-OUT = Path(__file__).parent / "reports" / "refusal"
+OUT = EVAL_DIR / "reports" / "refusal"
 FALSE_REFUSE_MAX = 0.10  # 可答题误拒率上限（方案 B3）
 
 

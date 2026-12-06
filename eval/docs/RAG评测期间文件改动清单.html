@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>RAG 评测期间的业务改动说明</title>
+<style>
+body{font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;max-width:1100px;margin:32px auto;padding:0 20px;color:#1f2937}
+h1{font-size:24px;margin-bottom:4px}h2{font-size:19px;margin-top:34px;border-bottom:2px solid #e5e7eb;padding-bottom:4px}h3{font-size:16px;margin-top:22px}
+.meta{color:#6b7280;font-size:13.5px}
+table{border-collapse:collapse;width:100%;margin:8px 0 4px;font-size:14px}
+th,td{border:1px solid #e5e7eb;padding:6px 9px;vertical-align:top;text-align:left}th{background:#f9fafb}
+code{background:#f3f4f6;padding:0 4px;border-radius:3px;font-size:13px}
+pre{background:#f9fafb;border:1px solid #e5e7eb;padding:8px 12px;overflow-x:auto}
+pre.mermaid{background:#fff;text-align:center}
+li.sub{margin-left:22px;list-style:circle}
+.charts svg{margin:6px 0 14px}svg{display:block;margin:10px 0 16px}
+</style>
+</head>
+<body>
+<h1>RAG 评测期间的业务改动说明</h1>
+<p class="meta">范围：基线 <code>3dca452</code>（MVP）→ <code>397cfb2</code>，2026-11-27 → 12-05。<br>怎么评测、每一步的数字见 <code>RAG评测总结报告.md</code>；本文只讲<strong>业务逻辑改了什么、在哪个节点解决了什么问题</strong>。</p>
+<h2>1. 总体：改了哪些业务逻辑</h2>
+<p>MVP 的问答流程是「解析 → 切块 → 向量 + 稀疏检索 → 重排取前 10 → 直接拼接给模型 → 引用校验」。评测发现四个根本问题：</p>
+<p>1. <strong>解析出来的东西不对</strong>：图表题注挂错、子图被拆散、正文被当成题注。</p>
+<p>2. <strong>切块太碎、结构丢了</strong>：七成子块不到 150 token，公式和说明分家，表格混在正文里；参考文献、表格数值都不进检索。</p>
+<p>3. <strong>检索只有一条路</strong>：一个问题只用一句话检索，多需求的题只能拿到概括段落；中文问题用中文去检索英文语料；问「表 3」「谁引用了 X」「某个数值」都只能靠相似度碰运气。</p>
+<p>4. <strong>证据怎么给模型、回答怎么核对都很粗</strong>：没有预算、没有论文名和页码；引用校验切句、比数字都有错。</p>
+<p>改动按业务流程走了一遍：<strong>解析 → 切分 → 入库 → 问题理解 → 检索 → 组装 → 生成 → 引用校验</strong>。下面每个节点一节。</p>
+<p class="meta">线上只有<strong>快速问答</strong>换上了新流程。上传接口仍用旧切分器、深度研究仍用旧检索器、前端没改，见第 10 节。</p>
+<h2>2. 解析（PDF → 结构化论文）</h2>
+<table>
+<tr><th>问题</th><th>怎么解决</th><th>文件</th></tr>
+<tr><td>MinerU 把题注挂到错误的图表上</td><td>按版面坐标重新给图表配题注</td><td>新增 <code>core/ingest/captions.py</code></td></tr>
+<tr><td>一张图的多个子图被拆成多张</td><td>子图合并规则</td><td>新增 <code>core/ingest/figures.py</code></td></tr>
+<tr><td>不可见字符、连字、HTML 标签、换行断词、无用脚注混进正文</td><td>文字清洗（只做不改变含义的规范化）</td><td>新增 <code>core/ingest/clean.py</code></td></tr>
+<tr><td>解析质量没有检查手段</td><td>12 条规则检查 + 只看图表页的 LLM 判官</td><td>新增 <code>core/ingest/quality.py</code>、<code>core/ingest/judge.py</code></td></tr>
+<tr><td></td><td>MinerU 适配器接上述修复；上传时归档原 PDF</td><td>改 <code>core/adapters/mineru_cloud.py</code>、<code>minio_blob.py</code>、<code>apps/api/routers/ingest.py</code></td></tr>
+</table>
+<p>结果：解析基准 parse-v1，20 篇规则检查 0 不合格。</p>
+<h2>3. 切分（论文 → 检索单元）</h2>
+
+<table>
+<tr><th>问题</th><th>怎么解决</th><th>文件</th></tr>
+<tr><td>子块太碎（1480 块里 1033 块 &lt; 150 token），小数被切断</td><td>新切分器 v2：按段落单元累加到 150–450 token，在话题边界断开；分句不切小数和缩写</td><td>新增 <code>core/index/structured_chunker.py</code>、<code>core/text/sentences.py</code></td></tr>
+<tr><td>公式和引出句、说明句分在不同块</td><td>公式与前后句粘成一个单元</td><td>同上</td></tr>
+<tr><td>小块命中后上下文不够</td><td>同节连续子块组成父块（≤ 1200 token），命中子块后可换成父块</td><td>同上</td></tr>
+<tr><td>表格、图、公式混在正文里，按编号取不到</td><td>图表进元素表，子块里只留题注占位；另建图表检索块（L3）</td><td>新增 <code>core/index/elements.py</code></td></tr>
+<tr><td>token 估算散落各处</td><td>统一到一处</td><td>新增 <code>core/text/tokens.py</code></td></tr>
+</table>
+<p>数据模型随之扩展：<code>Chunk</code> 增加 kind / label / parent_id / mentions，新增父块和元素记录（改 <code>core/domain.py</code>）。</p>
+<p>结果：子块 1480 → 842，&lt; 150 token 的 1033 → 110，小数切断 0。</p>
+<h2>4. 入库（检索单元 → 存储）</h2>
+<table>
+<tr><th>问题</th><th>怎么解决</th><th>文件</th></tr>
+<tr><td>只写向量，父块、图表、参考文献、数值都没地方放</td><td>入库改成 7 步：参考文献 → 切块 → 向量 → 父块 / 元素 → 数值行 → 引用图 → 论文卡片；每步先删后写，可重复执行</td><td>改 <code>core/index/indexer.py</code></td></tr>
+<tr><td></td><td>Postgres 新增父块、元素、参考文献、论文卡片 4 张表</td><td>新增 <code>core/adapters/postgres_docs.py</code></td></tr>
+<tr><td>参考文献不进检索，引用题无法回答</td><td>参考文献结构化、识别库内论文、正文引用标记</td><td>新增 <code>core/index/references.py</code></td></tr>
+<tr><td>论文只有哈希 id，问题里说「YaRN」对不上</td><td>论文卡片与简称 / 别名</td><td>新增 <code>core/index/paper_card.py</code></td></tr>
+<tr><td>数值行不知道取值条件</td><td>数值行带上条件（长度、规模、rank 等）</td><td>改 <code>core/adapters/postgres_tables.py</code>、<code>core/index/table_extractor.py</code></td></tr>
+<tr><td>稀疏检索没有 IDF</td><td>Qdrant 稀疏向量用 IDF；payload 加层级、类型等过滤字段</td><td>改 <code>core/adapters/qdrant_store.py</code>、<code>bm25_sparse.py</code></td></tr>
+<tr><td>引用图节点只有库内论文</td><td>Neo4j 改成 Work 节点，库外被引作品也能入图</td><td>改 <code>core/adapters/neo4j_graph.py</code></td></tr>
+</table>
+<h2>5. 问题理解（新节点）</h2>
+<table>
+<tr><th>问题</th><th>怎么解决</th><th>文件</th></tr>
+<tr><td>对比 / 方法 / 综述题一句话里有多个需求，单一查询只拿到概括段落</td><td>deepseek-chat 一次调用：判题型（7 类），拆最多 4 个子查询，每个只问一个需求</td><td>新增 <code>core/retrieval/understand.py</code></td></tr>
+<tr><td>中文问题检索英文语料效果差</td><td>同一次调用给出英文检索查询，中文问题只用英文检索和重排</td><td>同上</td></tr>
+<tr><td>问题点名了论文，其他论文占掉名额</td><td>抽出点名论文，限定检索范围</td><td>同上</td></tr>
+<tr><td>引用题、数值题没有结构化的检索条件</td><td>抽出「谁引用谁」和数值槽位（方法 / 数据集 / 指标 / 条件）</td><td>同上</td></tr>
+<tr><td>理解失败时没有退路</td><td>规则路由兜底：语言、编号、数值 / 图表信号、点名论文</td><td>新增 <code>core/retrieval/signals.py</code></td></tr>
+</table>
+<h2>6. 检索（问题 → 排好序的证据）</h2>
+<p>新检索流水线 <code>core/retrieval/pipeline.py</code>（新增）取代快速问答原来的 <code>HybridRetriever</code>。</p>
+<table>
+<tr><th>问题</th><th>怎么解决</th></tr>
+<tr><td>单一查询漏掉子需求</td><td>主查询和每个子查询各自召回、融合、重排，再轮流合并</td></tr>
+<tr><td>问「表 3」「公式 4」靠相似度碰运气</td><td>编号直取：按论文 + 编号查元素表，排在最前</td></tr>
+<tr><td>引用题的证据在参考文献里</td><td>引用检索：直接查参考文献表，并带上引用它的段落（新增 <code>core/retrieval/citations.py</code>）</td></tr>
+<tr><td>数值题原来用整句问题做模糊匹配，基本查不到</td><td>按数值槽位查数值行，带上所在整表</td></tr>
+<tr><td>一篇论文占满结果</td><td>去重、每篇论文配额</td></tr>
+<tr><td>方法 / 对比题需要更完整的上下文</td><td>只对这两类题把子块换成父块；挂图表附件</td></tr>
+</table>
+<p>参数：每路召回 100，融合后前 50 进重排，子查询前 30；结构化命中不经重排、直接排最前。</p>
+<h2>7. 上下文组装（新节点）</h2>
+<table>
+<tr><th>问题</th><th>怎么解决</th><th>文件</th></tr>
+<tr><td>证据直接拼接，没有长度控制</td><td>按题型给预算：事实 / 数值 / 位置 / 引用 5500，方法 / 对比 / 综述 8000（真实 token），总上限 10000</td><td>新增 <code>core/retrieval/context.py</code></td></tr>
+<tr><td>模型看不出证据来自哪篇、第几页</td><td>每条证据加抬头 <code>[e3] 《YaRN》 · p.6</code></td><td>同上</td></tr>
+<tr><td>重复、相邻片段浪费预算</td><td>去重、同块合并、长表格截断</td><td>同上</td></tr>
+<tr><td>预算一直按估算 token 定，和计费对不上</td><td>估算 × 1.55 换成真实口径</td><td>改 <code>core/text/tokens.py</code></td></tr>
+<tr><td>出问题时无法复现模型看到了什么</td><td>上下文快照</td><td>新增 <code>core/retrieval/snapshot.py</code></td></tr>
+</table>
+<h2>8. 生成</h2>
+<table>
+<tr><th>问题</th><th>怎么解决</th><th>文件</th></tr>
+<tr><td>证据只够答一部分时，模型直接拒答</td><td>提示词 V2：只依据证据、逐句引用、数值照抄、可以「答一部分 + 说明哪些没有」</td><td>改 <code>core/llm/prompts.py</code></td></tr>
+<tr><td>网关偶尔返回空回答</td><td>为空时换旧系统提示词重试一次</td><td>改 <code>core/qa.py</code></td></tr>
+<tr><td>快速问答仍走旧检索</td><td>快速问答改走新流水线 + 组装</td><td>改 <code>core/qa.py</code>、<code>core/container.py</code></td></tr>
+<tr><td>所有场景用同一个模型</td><td>模型分档：问答、研究、判官分别配置；判官必须与生成模型不同厂商</td><td>改 <code>core/llm/catalog.py</code>、<code>core/config.py</code></td></tr>
+<tr><td>拒答阈值从没标定过</td><td>标定后发现阈值没有收益，默认关闭，拒答交给提示词</td><td>改 <code>core/retrieval/pipeline.py</code></td></tr>
+</table>
+<h2>9. 引用校验（V1–V6）</h2>
+<p>改 <code>core/verify/citation.py</code>（+360 行）、<code>core/adapters/llm_nli.py</code>。</p>
+<table>
+<tr><th>问题</th><th>怎么解决</th></tr>
+<tr><td>中文句号后的 <code>[e1]</code> 被分到下一句；论文原文里的 <code>[3]</code> 被当成证据编号</td><td>按 Markdown 结构切论断；只认 <code>e</code> 开头的证据编号</td></tr>
+<tr><td>数字只做字符串相等（<code>11.4</code> ≠ <code>11.40</code>）</td><td>数值规范化后比对</td></tr>
+<tr><td>判官只有支持 / 不支持两档</td><td>判官三档（支持 / 部分 / 不支持），带前文消解指代，并发调用</td></tr>
+<tr><td>改写后的句子没有写回答案（bug）</td><td>改写结果回写，且只在改写后成立时采用</td></tr>
+<tr><td>不带引用的事实句不扣分</td><td>统计缺引用率，计入可信度</td></tr>
+</table>
+<h2>10. 没改的部分（已知遗留）</h2>
+<ul>
+<li><strong>上传接口</strong>仍用 v1 切分器，线上新上传的论文用不上第 3–4 节的新能力。</li>
+<li><strong>深度研究</strong>（<code>core/agent/</code>）仍用旧 <code>HybridRetriever</code>，没有问题理解、组装和预算。</li>
+<li><strong>前端</strong>没有展示新的校验字段（缺引用率、改写）。</li>
+<li>详细清单在本地交接文档里，后续逐条处理。</li>
+</ul>
+<h2>11. 评测代码在哪</h2>
+<p>不属于业务逻辑，供想复现的人看。按用途分了子目录，每个文件的作用见 <code>eval/README.md</code>。</p>
+<table>
+<tr><th>目录</th><th>用途</th></tr>
+<tr><td><code>eval/common/</code></td><td>共用：题目加载、指标、论文库别名、冻结问题理解、最终配置读取</td></tr>
+<tr><td><code>eval/corpus_tools/</code></td><td>语料：下载论文、MinerU 解析、切分、入库</td></tr>
+<tr><td><code>eval/parse_report/</code></td><td>解析质检报告、图表判官、与人工一致率</td></tr>
+<tr><td><code>eval/questions/</code></td><td>出题：调参集、留出集</td></tr>
+<tr><td><code>eval/retrieval/</code></td><td>检索评测与消融（第 5、6、7、10 天）</td></tr>
+<tr><td><code>eval/e2e/</code></td><td>端到端评测、单题追踪、MVP 对比、拒答标定、判官校准</td></tr>
+<tr><td><code>eval/legacy/</code></td><td>MVP 时期已有的评测框架，API 的 <code>/eval</code> 路由仍在用</td></tr>
+<tr><td><code>eval/configs/</code>、<code>eval/standards/</code></td><td>最终配置 <code>final.yaml</code>；解析与判官基准</td></tr>
+</table>
+<script type="module">
+import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+mermaid.initialize({startOnLoad: true, theme: "neutral"});
+</script>
+</body>
+</html>

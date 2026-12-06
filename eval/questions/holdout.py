@@ -169,7 +169,7 @@ def _corpus_text(papers: dict[str, Paper]) -> str:
 
 
 def _names(papers: dict[str, Paper]) -> list[str]:
-    from eval.library import fetch_aliases
+    from eval.common.library import fetch_aliases
 
     names = set(papers)
     try:

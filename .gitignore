@@ -82,4 +82,7 @@ docs/rag_mvp_plan.md
 docs/rag_mvp_plan.html
 
 # 项目文档（每日计划、交接说明、方案等）只在本地更新，不进 git（用户 2026-12-01）
-eval/docs/
+# 例外：评测总结报告与业务改动说明给合作者看，进 git（用户 2026-12-06）
+eval/docs/*
+!eval/docs/RAG评测总结报告.html
+!eval/docs/RAG评测期间文件改动清单.html

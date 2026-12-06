@@ -98,7 +98,7 @@ class PipelineConfig:
     max_rows: int = 5  # 数值行最多几行
     max_row_tables: int = 3  # 数值行所在的表最多带几张
     expand_seeds: int = 3  # 模式 B：取重排前几条所在的论文作种子
-    # 第 8 天：阈值（重排分数 0–1；0 = 不启用），由 eval/refusal_calib.py 标定
+    # 第 8 天：阈值（重排分数 0–1；0 = 不启用），由 eval/e2e/refusal_calib.py 标定
     refuse_threshold: float = 0.0  # τ_refuse：重排第一名低于它且没有结构化命中 → 拒答
     keep_threshold: float = 0.0  # τ_keep：重排分数低于它的命中在组装时丢弃
     translate_model: str | None = None

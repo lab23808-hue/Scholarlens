@@ -12,8 +12,9 @@ import yaml
 
 from core.llm.catalog import cheap_id
 from core.retrieval.pipeline import PipelineConfig
+from eval.common.paths import EVAL_DIR
 
-FINAL = Path(__file__).parent / "configs" / "final.yaml"
+FINAL = EVAL_DIR / "configs" / "final.yaml"
 
 
 def load_raw(path: Path = FINAL) -> dict[str, Any]:

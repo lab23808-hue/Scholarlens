@@ -1,8 +1,8 @@
 # ruff: noqa: E501  文件后半是 HTML/CSS 模板
 """切分预览与验收：v1（旧切分器）/ v2（结构化切分器）对比。不调用 LLM，只写本地。
 
-    uv run python -m eval.chunk_preview YaRN            # 生成 YaRN 的 v1、v2 切分和对比页
-    uv run python -m eval.corpus_cli chunk              # 20 篇批量切分（见 corpus_cli）
+    uv run python -m eval.corpus_tools.chunk_preview YaRN            # 生成 YaRN 的 v1、v2 切分和对比页
+    uv run python -m eval.corpus_tools.corpus_cli chunk              # 20 篇批量切分（见 corpus_cli）
 
 输出：eval/corpus/chunks/<v1|v2>/<paper_id>.json、eval/reports/chunks/<paper_id>.html。
 验收检查（acceptance）是本阶段的自查项，不是正式的切分质检（C-01~C-07 等用户看完预览再定）。
@@ -24,8 +24,9 @@ from core.index.chunker import MultiGranularityChunker
 from core.index.structured_chunker import StructuredChunker
 from core.ingest.schema import PaperIR
 from core.text.tokens import estimate_tokens
+from eval.common.paths import EVAL_DIR
 
-EVAL = Path(__file__).resolve().parent
+EVAL = EVAL_DIR
 CORPUS = EVAL / "corpus"
 OUT_JSON = CORPUS / "chunks"
 OUT_HTML = EVAL / "reports" / "chunks"

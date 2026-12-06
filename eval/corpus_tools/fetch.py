@@ -1,7 +1,7 @@
 """下载评测语料并校验标题。
 
-    python -m eval.fetch            # 下载 papers.yaml 里还没下载的论文
-    python -m eval.fetch --check    # 只做标题校验，不下载
+    python -m eval.corpus_tools.fetch            # 下载 papers.yaml 里还没下载的论文
+    python -m eval.corpus_tools.fetch --check    # 只做标题校验，不下载
 
 PDF 存到 eval/corpus/pdf/<arxiv_id>.pdf（已加入 .gitignore），清单写到 eval/corpus/manifest.json。
 paper_id 与 MinerU 解析器一致：PDF 字节 SHA-256 的前 16 位。
@@ -17,12 +17,13 @@ import re
 import sys
 import time
 import xml.etree.ElementTree as ET
-from pathlib import Path
 
 import httpx
 import yaml
 
-ROOT = Path(__file__).parent / "corpus"
+from eval.common.paths import EVAL_DIR
+
+ROOT = EVAL_DIR / "corpus"
 PDF_DIR = ROOT / "pdf"
 MANIFEST = ROOT / "manifest.json"
 _ATOM = {"a": "http://www.w3.org/2005/Atom"}

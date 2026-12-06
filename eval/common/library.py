@@ -6,7 +6,7 @@ import asyncio
 import sys
 from typing import Any
 
-from eval.corpus_cli import COLLECTION, load_ir, load_manifest
+from eval.corpus_tools.corpus_cli import COLLECTION, load_ir, load_manifest
 
 
 def short_names() -> dict[str, str]:

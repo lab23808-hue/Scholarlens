@@ -12,7 +12,7 @@ from core.retrieval import context
 from core.retrieval.pipeline import PipelineConfig, budget_for
 from core.text.tokens import GEN_TOKEN_RATIO
 from core.verify.citation import SUPPORTED
-from eval.final_config import load_final, load_raw
+from eval.common.final_config import load_final, load_raw
 
 
 def test_retrieval_equals_day8():
@@ -35,7 +35,7 @@ def test_other_sections_match_code():
     assert a["token_ratio"] == GEN_TOKEN_RATIO
     v = raw["verify"]
     assert v["threshold"] == SUPPORTED and v["judge_version"] == JUDGE_VERSION
-    from eval.e2e_eval import KP_JUDGE_VERSION
+    from eval.e2e.e2e_eval import KP_JUDGE_VERSION
 
     assert raw["eval"]["kp_judge_version"] == KP_JUDGE_VERSION
 

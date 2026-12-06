@@ -14,7 +14,7 @@ from core.retrieval.pipeline import (
 )
 from core.retrieval.signals import route
 from core.retrieval.understand import parse_understanding
-from eval import metrics
+from eval.common import metrics
 
 NAMES = {"PI": "pi", "YaRN": "yarn", "Position Interpolation": "pi"}
 

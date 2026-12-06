@@ -9,8 +9,8 @@ import asyncio
 import sys
 
 from core.container import build_container
-from eval.dataset import load_jsonl
-from eval.runner import run_suite
+from eval.common.dataset import load_jsonl
+from eval.legacy.runner import run_suite
 
 
 async def _main(path: str) -> None:
@@ -22,6 +22,6 @@ async def _main(path: str) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("usage: python -m eval.cli <dev.jsonl>")
+        print("usage: python -m eval.legacy.cli <dev.jsonl>")
         raise SystemExit(1)
     asyncio.run(_main(sys.argv[1]))

@@ -1,8 +1,9 @@
 """单题端到端追踪：在线流程每一步做了什么、产出什么、各占多少 token。
 
-    python -m eval.e2e_trace                                   # 默认 comparison-01 中文
-    python -m eval.e2e_trace --qid location-03 --lang en
-    python -m eval.e2e_trace --budget 3000                     # 指定证据预算（默认按方案 B4 计算）
+    python -m eval.e2e.e2e_trace                                   # 默认 comparison-01 中文
+    python -m eval.e2e.e2e_trace --qid location-03 --lang en
+    python -m eval.e2e.e2e_trace --budget 3000
+        # 指定证据预算（默认按方案 B4 计算）
 
 流程：路由 → 查询翻译 → 各路召回 → RRF 融合 → 重排 → 去重 / 多论文配额 / 编号直取 →
 预取父块、附件、提及正文 → 按预算装入 → 组装提示词 → 生成（默认强模型）→
@@ -34,12 +35,13 @@ from core.llm.catalog import cheap_id, strong_id
 from core.retrieval.pipeline import PipelineConfig, RetrievalPipeline, pack
 from core.text.tokens import estimate_tokens
 from core.verify.citation import CitationVerifier
-from eval import metrics
-from eval.dataset import load_candidates
-from eval.frozen import FrozenUnderstandingLLM
-from eval.library import fetch_aliases, short_names
-from eval.retrieval_ablation import CachedLLM, load_stores
-from eval.retrieval_eval import (
+from eval.common import metrics
+from eval.common.dataset import load_candidates
+from eval.common.frozen import FrozenUnderstandingLLM
+from eval.common.library import fetch_aliases, short_names
+from eval.common.paths import EVAL_DIR
+from eval.retrieval.retrieval_ablation import CachedLLM, load_stores
+from eval.retrieval.retrieval_eval import (
     CACHE,
     CORPUS_COLLECTION,
     QUESTIONS,
@@ -49,7 +51,7 @@ from eval.retrieval_eval import (
     load_coverage,
 )
 
-OUT = Path(__file__).parent / "reports" / "e2e"
+OUT = EVAL_DIR / "reports" / "e2e"
 GEN_MODEL = strong_id()  # 与线上一致：模型目录的默认强模型
 JUDGE_MODEL = cheap_id()  # 模型目录的默认小模型
 CAP = 6000  # 方案 B4：快速问答上下文上限
