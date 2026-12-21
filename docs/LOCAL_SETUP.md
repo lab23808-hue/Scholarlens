@@ -2,9 +2,10 @@
 
 把 ScholarLens 从「fakes 端到端可跑」切换到「真实后端 + 真实模型」的完整步骤。
 
-本指南分两条路线：
+本指南分三条路线：
 - **路线 A — 零依赖体验**：用内存 fakes，5 分钟跑起来，无需 Docker / GPU / 模型。先走这条确认代码没问题。
 - **路线 B — 真实接入**：逐个接 Qdrant / Neo4j / Postgres / MinIO / LLM / 本地模型 / MinerU。
+- **路线 C — Docker Compose**：一条命令起全栈（见下文）。
 
 > 所有配置项都在 `core/config.py`，以环境变量前缀 `SL_` 覆盖（写进 `.env`）。
 > 切换真假后端的总开关是环境变量 `SL_USE_REAL_ADAPTERS=1`（见 `apps/api/deps.py`）。
@@ -20,6 +21,25 @@
 | Node.js | 18+ | 前端 |
 | Docker + Docker Compose | 最新 | 基础设施（路线 B） |
 | NVIDIA GPU + CUDA | 可选 | BGE / DeBERTa / MinerU 加速；CPU 也能跑但慢 |
+
+---
+
+## 路线 C：Docker Compose 一键启动（推荐先试）
+
+不想逐个接基础设施时，用 compose 一条命令起全栈（PostgreSQL、Qdrant、Neo4j、对象存储、Redis + api / worker / web）。
+
+1. 准备 `.env`：可从 `deploy/.env.compose.example` 复制到仓库根目录，填好模型、向量化、MinerU 的 key 与模型名。
+2. 启动 Docker Desktop，然后在仓库根目录执行：
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml ps
+curl http://localhost:8000/health
+```
+
+3. 打开 http://localhost:3000 ，注册账号 → 上传一篇 PDF → 在对话页提问。
+
+容器内服务地址、`SL_USE_DB`、`SL_CACHE_ENABLED`、`SL_USE_REAL_ADAPTERS` 已由 compose 固定，不需要改 `.env` 里的 localhost 地址。更多命令（看日志、重建、清理卷）与注意事项见 `deploy/README.md`。
 
 ---
 

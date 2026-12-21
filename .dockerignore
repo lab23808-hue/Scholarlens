@@ -1,0 +1,33 @@
+# 镜像构建上下文排除：敏感文件、本地产物、缓存
+.git
+.gitignore
+.venv
+.idea
+.mypy_cache
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.pyc
+
+# 密钥与本地配置（示例文件保留）
+.env
+.env.*
+!.env.example
+
+# 评测语料、结果、标注、本地产物
+eval/reports
+eval/corpus
+eval/labels
+data
+resume_work
+docs/升级日志
+*.pdf
+
+# 前端本地依赖与构建产物（容器内重新安装/构建）
+apps/web/node_modules
+apps/web/.next
+apps/web/package-lock.json.bak
+
+# 调试脚本
+diag_*.py
+scripts

@@ -1,0 +1,6 @@
+# 前端镜像构建上下文排除（构建目录为 apps/web）
+node_modules
+.next
+package-lock.json.bak
+Dockerfile
+.dockerignore
