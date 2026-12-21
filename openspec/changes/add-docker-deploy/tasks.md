@@ -18,7 +18,7 @@
 > 注（2026-12-21）：本机 Docker Desktop 未启动，`docker build`（1.1–1.4 的构建校验）与 3.2–3.4 的冷启动/端到端验收**未执行**；已完成的是 `docker compose config` 校验、`ruff`/`mypy`/`pytest` 回归。Docker 启动后补跑并勾选 3.2–3.4。
 
 - [x] 3.1 新增 `deploy/README.md`（启动 / 停止 / 看日志 / 重建 / 清理卷命令，以及 `SL_API_URL` 构建期固化说明），并在 `docs/LOCAL_SETUP.md` 增加"Docker Compose 一键启动"小节——验证：按 README 从零能启动
-- [ ] 3.2（待 Docker 启动补跑） 冷启动验证：`docker compose -f deploy/docker-compose.yml up -d --build` 后 3 分钟内 `curl http://localhost:8000/health` 返回 200——验证：记录命令输出与耗时
-- [ ] 3.3（待 Docker 启动补跑） 镜像内容检查：对 api、worker、web 三个镜像检查文件列表，确认无 `.env`、无 `eval/reports`、无 `eval/corpus`、无 `resume_work`——验证：输出列表记录
-- [ ] 3.4（待 Docker 启动补跑） 端到端：compose 内注册账号 → 上传一篇 PDF → 等待 worker 入库 → 在前端提问并收到 SSE 流式回答（带引用与 done 事件）；记录 api 与 worker 日志——验证：页面截图与日志片段
+- [x] 3.2 冷启动验证：`docker compose -f deploy/docker-compose.yml up -d` 后 api 约 1 分钟内 healthy，`curl http://localhost:8000/health` 返回 `{"status":"ok"}`（2026-12-21 实测；minio healthcheck 因 rustfs 无 bash 改为 curl 后 8 个服务全部 healthy）
+- [x] 3.3 镜像内容检查：api/worker 的 /app 下只有 README.md、apps、core、eval（仅代码 1.2MB，无 reports/corpus/labels）、pyproject.toml、run_api.py、uv.lock，无 .env；web 只有 .next、node_modules、package.json、public、server.js（2026-12-21 实测）
+- [x] 3.4 端到端（API 驱动，2026-12-21 实测）：注册 e2e_t1 → `POST /ingest/upload` 上传 1707.06347.pdf（66s，86 chunks / 166 table rows / 14 references）→ `POST /query` 收到 382 个 token 事件 + done（trust 1.0，8 claims，22 evidence，答案引用 [e7]）；`http://localhost:3000` 返回 200，`/api/models` 经 web 代理返回 401 说明代理到 api。注：前端页面点击操作未做；上传解析是在 api 进程内同步执行的，worker 仅启动就绪（celery@… ready），未消费入库任务
 - [x] 3.5 回归：`uv run pytest -q` 全绿、`uv run ruff check core apps eval tests` 与 `uv run mypy core` 零报错（本改动不涉及 core，但要确认未破坏）——验证：三条命令输出

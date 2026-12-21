@@ -65,7 +65,8 @@ services:
     ports: ["9000:9000", "9001:9001"]
     volumes: ["minio_data:/data"]
     healthcheck:
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000'"]
+      # rustfs 镜像无 bash；curl 对 403 也返回 0，只要端口有 HTTP 响应即视为就绪
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://127.0.0.1:9000/ || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 10

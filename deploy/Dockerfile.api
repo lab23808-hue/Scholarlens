@@ -20,6 +20,8 @@ RUN uv sync --frozen --no-dev --no-install-project
 # 源码层
 COPY core ./core
 COPY apps ./apps
+# API 的 eval 路由导入 eval.legacy.ablation；语料/报告已由 .dockerignore 排除
+COPY eval ./eval
 COPY run_api.py ./
 RUN uv sync --frozen --no-dev
 

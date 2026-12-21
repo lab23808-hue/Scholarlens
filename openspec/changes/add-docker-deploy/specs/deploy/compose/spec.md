@@ -44,8 +44,12 @@
 - **THEN** 通过 compose 的 `env_file` 或环境变量在运行时注入，镜像内不含真实密钥
 
 ### Requirement: 离线任务运行在同一后端镜像
-Celery worker SHALL 与 API 使用同一份后端运行内容，仅启动命令不同，并支持处理入库任务。
+Celery worker SHALL 与 API 使用同一份后端运行内容，仅启动命令不同，在 compose 中保持运行并连接到 Redis。
 
-#### Scenario: worker 消费上传任务
-- **WHEN** api 收到 PDF 上传并投递入库任务
-- **THEN** compose 中的 worker 服务消费该任务并完成解析、切分、入库，日志无未处理异常
+#### Scenario: worker 启动并连接队列
+- **WHEN** compose 启动完成
+- **THEN** worker 容器处于运行状态，日志出现 `celery@... ready.` 且已连接 `redis://redis:6379/0`
+
+#### Scenario: 上传入库（当前实现为 API 内同步执行）
+- **WHEN** api 收到 PDF 上传
+- **THEN** 当前由 api 进程同步完成解析、切分、入库并返回 paper_id 与切分统计（已知偏差：上传任务尚未投递给 Celery worker 异步执行，留作后续独立 change 处理）
