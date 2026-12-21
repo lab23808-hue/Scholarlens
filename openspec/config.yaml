@@ -20,6 +20,16 @@ context: |
   - 文档与提交说明用中文；不保留过时兼容层，旧路径直接删除；评测代码只调用 core。
   - 计划文档与每日日志在 docs/升级日志/，不进 git；评测报告与产物不进 git。
 
+  【change 固定骨架（T1–T3 沉淀，新 change 照此写）】
+  - proposal 必须含 Why / What Changes / Out of Scope / Acceptance；Why 基于用户给的需求单（现象、要的行为、验收），信息不足先问，不编造业务场景
+  - design 必须含：D1..Dn 决策（每条写"为什么不用别的方案"）、测试计划、迁移与回滚（列出要重建的镜像）、Risks
+  - 新增/修改能力规格放 openspec/specs/<域>/<能力>/spec.md（已有 deploy/compose、llm/resilience、api/rate-limit）
+  - 新增配置项必须同时改：core/config.py 默认值 + .env.example 注释 + deploy/.env.compose.example（或 docker-compose.yml 的 x-backend-env）
+  - 新增指标进 core/obs/metrics.py（Counter/Histogram + record_* 函数）；label 禁止放 user_id 等高基数字段
+  - 不新增第三方依赖，除非 proposal 写明理由与被否决的替代方案
+  - 新增行为必须有 tests/test_<主题>.py，用例对应 spec 里的 Scenario；测试显式传 api_base/protocol 不依赖 .env；运行命令固定带 SL_USE_DB=false SL_USE_REAL_ADAPTERS=0
+  - 提交信息中文：type(scope): 摘要（T<n> <change-name>）
+
 # 每个产物的写法规则（按需打开，写对应文件时 AI 会遵守）
 rules:
   proposal:
@@ -32,6 +42,9 @@ rules:
   design:
     - 写明改动落在哪一层、哪些文件；遵守六边形依赖
     - 写出关键决策与取舍（含被否决的方案）
+    - 写明迁移步骤（需重建哪些镜像）与回滚方式
   tasks:
-    - 每组任务对应一个可验证的验收点，单条任务不超过半天
+    - 按 配置与指标 → 核心实现 → 接线 → 单测 → 回归与实测 分组；每组任务对应一个可验证的验收点，单条不超过半天
+    - 每条验收写成命令或可观察结果
     - 包含测试与更新 final.yaml（若改变线上默认行为）
+    - 最后一组必须包含：门禁（ruff / mypy / pytest 带上述环境变量）+ Docker 实测；完成后在 tasks.md 末尾追加"实测记录（YYYY-MM-DD）：命令、实际输出、结论"
