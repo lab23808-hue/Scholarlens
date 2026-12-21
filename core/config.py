@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     research_model: str | None = None  # 深度研究写作，默认强模型
     judge_model: str | None = None  # 引用校验 / 评测判官，默认小模型；必须与问答模型不同厂商
 
+    # --- LLM 弹性（T2）：超时、退避重试、按档位降级 ---
+    llm_timeout: float = 60.0  # 单次调用超时（秒）
+    llm_stream_first_token_timeout: float = 30.0  # 流式首 token 等待上限（秒）
+    llm_max_retries: int = 3  # 可重试错误（429/5xx/超时）的最多重试次数
+    llm_retry_backoff: float = 0.5  # 退避基数（秒）：min(backoff * 2**attempt, 8)
+
     # --- 向量化 / 重排（硅基流动 API，无需 GPU；key 写在 .env）---
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"

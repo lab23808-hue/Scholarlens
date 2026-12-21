@@ -24,6 +24,13 @@ STAGE_LATENCY = Histogram(
     "scholarlens_pipeline_stage_duration_seconds", "流水线阶段时延", ["stage"]
 )
 
+LLM_RETRIES = Counter(
+    "scholarlens_llm_retries_total", "LLM 调用重试次数", ["model", "reason"]
+)
+LLM_FALLBACKS = Counter(
+    "scholarlens_llm_fallbacks_total", "LLM 降级次数", ["from_model", "to_model"]
+)
+
 RETRIEVAL_PATH_ERRORS = Counter(
     "scholarlens_retrieval_path_errors_total", "检索路径失败次数", ["path"]
 )
@@ -38,3 +45,11 @@ def record_llm(model: str, input_tokens: int, output_tokens: int, cost_cny: floa
     LLM_TOKENS.labels(model=model, direction="input").inc(input_tokens)
     LLM_TOKENS.labels(model=model, direction="output").inc(output_tokens)
     LLM_COST.labels(model=model).inc(cost_cny)
+
+
+def record_llm_retry(model: str, reason: str) -> None:
+    LLM_RETRIES.labels(model=model, reason=reason).inc()
+
+
+def record_llm_fallback(from_model: str, to_model: str) -> None:
+    LLM_FALLBACKS.labels(from_model=from_model, to_model=to_model).inc()

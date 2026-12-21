@@ -96,13 +96,22 @@ def generation(name: str, model: str, input_payload: Any) -> Iterator[Callable[.
     # 到这里 span 已建好：只 yield 一次，body 的异常照常传播（span 会记录并关闭）
     with cm as gen:
 
-        def _sink(output: Any, input_tokens: int = 0, output_tokens: int = 0) -> None:
+        def _sink(
+            output: Any,
+            input_tokens: int = 0,
+            output_tokens: int = 0,
+            metadata: dict[str, Any] | None = None,
+        ) -> None:
             with contextlib.suppress(Exception):
+                md = _trace_metadata(ctx)
+                if metadata:
+                    md.update(metadata)
                 gen.update(
                     output=output,
-                    model=model,
+                    # 降级时以实际服务的模型记录，便于按模型统计
+                    model=(metadata or {}).get("fallback_model") or model,
                     usage_details={"input": input_tokens, "output": output_tokens},
-                    metadata=_trace_metadata(ctx),
+                    metadata=md,
                 )
 
         yield _sink

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -31,6 +32,25 @@ from core.retrieval.router import classify_rule
 from core.retrieval.snapshot import render_snapshot
 from core.text.tokens import generation_tokens
 from core.verify.citation import CitationVerifier
+
+log = logging.getLogger(__name__)
+
+LLM_UNAVAILABLE_TEXT = "模型服务暂时不可用，请稍后重试"
+
+
+def _error_code(exc: BaseException) -> str:
+    """给前端/日志的稳定错误码（不依赖 adapters 层，按异常名与状态码粗分）。"""
+    status = getattr(exc, "status_code", None)
+    name = type(exc).__name__
+    if status == 429:
+        return "rate_limit"
+    if isinstance(status, int) and status >= 500:
+        return "server_error"
+    if isinstance(exc, TimeoutError) or "Timeout" in name:
+        return "timeout"
+    if "Connection" in name:
+        return "connection"
+    return "llm_error"
 
 
 @dataclass
@@ -161,15 +181,23 @@ class QAService:
 
         prompt, system = self._prompt(question, evidence, pack)
         parts: list[str] = []
-        async for tok in self._llm.stream(prompt, model=model or self._model, system=system):
-            parts.append(tok)
-            yield {"event": "token", "data": tok}
+        try:
+            async for tok in self._llm.stream(prompt, model=model or self._model, system=system):
+                parts.append(tok)
+                yield {"event": "token", "data": tok}
 
-        text = "".join(parts)
-        if not text.strip():  # 网关 content_filter：换旧系统提示词非流式补一次
-            text, _ = await generate(self._llm, prompt, system, model or self._model)
-            yield {"event": "token", "data": text}
-        verified = await self._verifier.verify(text, evidence)
+            text = "".join(parts)
+            if not text.strip():  # 网关 content_filter：换旧系统提示词非流式补一次
+                text, _ = await generate(self._llm, prompt, system, model or self._model)
+                yield {"event": "token", "data": text}
+            verified = await self._verifier.verify(text, evidence)
+        except Exception as exc:  # noqa: BLE001 - T2：流内失败转成 error 事件，不断开 SSE
+            log.warning("QA stream failed: %s", exc)
+            yield {
+                "event": "error",
+                "data": {"message": LLM_UNAVAILABLE_TEXT, "code": _error_code(exc)},
+            }
+            return
         yield {
             "event": "done",
             "data": {

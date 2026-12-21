@@ -21,12 +21,25 @@ type Scope = { collection?: string | null; model?: string | null; signal?: Abort
 /** 快速问答：回调逐 token，结束时回调一次 done（含引用校验与证据）。 */
 export async function askQuestion(
   question: string,
-  opts: Scope & { onToken: (t: string) => void; onDone: (d: QADone) => void },
+  opts: Scope & { onToken: (t: string) => void; onDone: (d: QADone) => void; onError?: (msg: string, code?: string) => void },
 ): Promise<void> {
   const body = { question, collection: opts.collection ?? undefined, model: opts.model ?? undefined };
   for await (const ev of streamSSE("/api/query", { ...post(body), signal: opts.signal })) {
     if (ev.event === "token") opts.onToken(ev.data);
     else if (ev.event === "done") opts.onDone(JSON.parse(ev.data) as QADone);
+    else if (ev.event === "error") {
+      // T2：模型重试/降级都失败时服务端发 error 事件，流正常结束；交给调用方展示可读原因
+      let message = "模型服务暂时不可用，请稍后重试";
+      let code: string | undefined;
+      try {
+        const d = JSON.parse(ev.data) as { message?: string; code?: string };
+        if (d.message) message = d.message;
+        code = d.code;
+      } catch {
+        if (ev.data) message = ev.data;
+      }
+      opts.onError?.(message, code);
+    }
   }
 }
 

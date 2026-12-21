@@ -66,8 +66,12 @@ export function AssistantBlock({ sessionId, m, onUpgrade }: { sessionId: string;
         <div className="flex gap-2.5">
           <AlertCircle size={17} className="mt-0.5 shrink-0 text-bad" />
           <div className="min-w-0">
-            <div className="text-sm font-medium">{quota ? "额度或权限不足" : "这次没有成功"}</div>
-            <p className="mt-0.5 break-words text-[13px] leading-relaxed text-fg2">{m.error}</p>
+            <div className="text-sm font-medium">
+              {quota ? "额度或权限不足" : m.text ? "回答中断了" : "这次没有成功"}
+            </div>
+            <p className="mt-0.5 break-words text-[13px] leading-relaxed text-fg2">
+              {m.error ?? "模型服务暂时不可用，请稍后重试"}
+            </p>
             <div className="mt-3 flex gap-2">
               {quota && <Button variant="primary" size="sm" onClick={onUpgrade}>查看套餐</Button>}
               <Button size="sm" onClick={() => retry(sessionId, m)}><RotateCcw size={13} /> 重试</Button>

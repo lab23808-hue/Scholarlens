@@ -9,19 +9,54 @@
   key 走对应环境变量。
 
 实现 core.ports.LLMClient。litellm 延迟导入，未安装不影响其余代码。
+
+T2 弹性：每次调用带超时（单次调用 / 流式首 chunk）；429、5xx、超时与连接错误做有限次
+指数退避重试；重试耗尽后若有 `fallback`（由 MultiGatewayLLM 按档位注入）则降级一轮。
+流式只在输出第一个 chunk 之前重试/降级，已开始输出后的异常直接上抛，由调用方发 error 事件。
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
-from collections.abc import AsyncIterator
-from typing import Any
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
 from core.config import settings
 from core.llm import pricing, usage
 from core.obs import langfuse as obs
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+
+_MAX_BACKOFF = 8.0
+
+
+def classify_error(exc: BaseException) -> str | None:
+    """把 LLM 调用异常分成可重试类别；None 表示不重试（参数错误等 4xx）。"""
+    name = type(exc).__name__
+    if isinstance(exc, (asyncio.TimeoutError, TimeoutError)) or "Timeout" in name:
+        return "timeout"
+    if isinstance(exc, ConnectionError) or "Connection" in name:
+        return "connection"
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        if status == 429:
+            return "rate_limit"
+        if status == 408:
+            return "timeout"
+        if 500 <= status < 600:
+            return "server_error"
+        return None
+    if name in ("ServiceUnavailableError", "InternalServerError"):
+        return "server_error"
+    if name == "APIConnectionError":
+        return "connection"
+    return None
 
 
 class LiteLLMClient:
@@ -33,12 +68,17 @@ class LiteLLMClient:
         api_key: str | None = None,
         fallbacks: list[str] | None = None,
         protocol: str | None = None,
+        fallback: LiteLLMClient | None = None,
+        model_id: str | None = None,
     ) -> None:
         self._default = default_model or settings.strong_model
         self._api_base = api_base if api_base is not None else settings.llm_api_base
         self._api_key = api_key if api_key is not None else settings.llm_api_key
         self._fallbacks = fallbacks or []
         self._protocol = protocol or settings.llm_api_protocol
+        self._fallback = fallback
+        # 指标用的稳定标签（优先友好 id，如 "opus"）
+        self._label = model_id or self._default
 
     def _model(self, model: str | None) -> str:
         name = model or self._default
@@ -88,6 +128,95 @@ class LiteLLMClient:
         msgs.append({"role": "user", "content": prompt})
         return msgs
 
+    # ---- T2 弹性：超时 / 重试 / 降级 ----
+
+    async def _retry(self, model: str | None, call: Callable[[], Awaitable[T]]) -> T:
+        """可重试错误做指数退避重试；不可重试或重试耗尽时抛出原异常。"""
+        retries = max(0, int(settings.llm_max_retries))
+        attempt = 0
+        while True:
+            try:
+                return await call()
+            except Exception as exc:
+                reason = classify_error(exc)
+                if reason is None or attempt >= retries:
+                    raise
+                attempt += 1
+                with contextlib.suppress(Exception):
+                    from core.obs.metrics import record_llm_retry
+
+                    record_llm_retry(model or self._default, reason)
+                wait = min(float(settings.llm_retry_backoff) * 2 ** (attempt - 1), _MAX_BACKOFF)
+                if wait > 0:
+                    await asyncio.sleep(wait)
+
+    async def _call(
+        self,
+        model: str | None,
+        call: Callable[[LiteLLMClient, str | None], Awaitable[T]],
+    ) -> tuple[T, LiteLLMClient, str | None]:
+        """先在本客户端重试；可重试错误耗尽且配了 fallback 时降级一轮。
+
+        返回 (结果, 实际提供服务的客户端, 传给它的 model 参数)。
+        """
+        try:
+            return await self._retry(model, lambda: call(self, model)), self, model
+        except Exception as exc:
+            fb = self._fallback
+            if fb is None or classify_error(exc) is None:
+                raise
+            log.debug("LLM fallback %s -> %s after: %s", self._label, fb._label, exc)
+            try:
+                result = await fb._retry(None, lambda: call(fb, None))
+            except Exception as fb_exc:
+                raise RuntimeError(
+                    f"主模型 {self._label} 失败（{exc}），降级模型 {fb._label} 也失败（{fb_exc}）"
+                ) from fb_exc
+            with contextlib.suppress(Exception):
+                from core.obs.metrics import record_llm_fallback
+
+                record_llm_fallback(self._label, fb._label)
+            return result, fb, None
+
+    def _timeout_kwargs(self) -> dict[str, Any]:
+        extra: dict[str, Any] = self._extra()
+        timeout = float(settings.llm_timeout)
+        if timeout > 0:
+            extra["timeout"] = timeout
+        return extra
+
+    async def _acomplete(
+        self,
+        prompt: str,
+        model: str | None,
+        system: str | None,
+        temperature: float | None,
+    ) -> Any:
+        import litellm
+
+        extra = self._timeout_kwargs()
+        if temperature is not None:
+            extra["temperature"] = temperature
+        timeout = float(settings.llm_timeout)
+
+        async def once() -> Any:
+            coro = litellm.acompletion(
+                model=self._model(model),
+                messages=self._messages(prompt, system),
+                fallbacks=self._fallbacks or None,
+                **extra,
+            )
+            return await asyncio.wait_for(coro, timeout=timeout) if timeout > 0 else await coro
+
+        try:
+            return await once()
+        except litellm.exceptions.UnsupportedParamsError:
+            # 有的模型（如 Opus 5.5）只接受 temperature=1：去掉参数再调一次，其余不变
+            if "temperature" not in extra:
+                raise
+            extra.pop("temperature", None)
+            return await once()
+
     async def complete(
         self,
         prompt: str,
@@ -96,59 +225,79 @@ class LiteLLMClient:
         system: str | None = None,
         temperature: float | None = None,
     ) -> str:
-        import litellm
-
         concrete = model or self._default
-        extra = self._extra()
-        if temperature is not None:
-            extra["temperature"] = temperature
         with obs.generation(obs._context().feature or "complete", concrete, prompt) as sink:
-            try:
-                resp = await litellm.acompletion(
-                    model=self._model(model),
-                    messages=self._messages(prompt, system),
-                    fallbacks=self._fallbacks or None,
-                    **extra,
-                )
-            except litellm.exceptions.UnsupportedParamsError:
-                # 有的模型（如 Opus 5.5）只接受 temperature=1：去掉参数重试，其余不变
-                extra.pop("temperature", None)
-                resp = await litellm.acompletion(
-                    model=self._model(model),
-                    messages=self._messages(prompt, system),
-                    fallbacks=self._fallbacks or None,
-                    **extra,
-                )
-            self._meter(model, resp)
+            resp, used, used_model = await self._call(
+                model, lambda c, m: c._acomplete(prompt, m, system, temperature)
+            )
+            used._meter(used_model, resp)
             content = resp.choices[0].message.content or ""
             pt, ct = self._tokens(resp)
-            sink(content, pt, ct)
+            sink(content, pt, ct, metadata=_degraded_meta(self, used))
         return content
 
-    async def stream(
-        self, prompt: str, *, model: str | None = None, system: str | None = None
-    ) -> AsyncIterator[str]:
+    async def _open_stream(
+        self, prompt: str, model: str | None, system: str | None
+    ) -> tuple[AsyncIterator[Any], Any]:
+        """建立流并取第一个 chunk（均为带超时的 await）。空流返回 (迭代器, None)。"""
         import litellm
 
-        stream = await litellm.acompletion(
+        extra = self._timeout_kwargs()
+        timeout = float(settings.llm_timeout)
+        first_timeout = float(settings.llm_stream_first_token_timeout)
+        coro = litellm.acompletion(
             model=self._model(model),
             messages=self._messages(prompt, system),
             stream=True,
             stream_options={"include_usage": True},
-            **self._extra(),
+            **extra,
         )
-        async for chunk in stream:
-            if getattr(chunk, "usage", None):
-                self._meter(model, chunk)
-            if chunk.choices and chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+        stream = await (asyncio.wait_for(coro, timeout=timeout) if timeout > 0 else coro)
+        it = stream.__aiter__()
+        try:
+            nxt = it.__anext__()
+            first = await (
+                asyncio.wait_for(nxt, timeout=first_timeout) if first_timeout > 0 else nxt
+            )
+        except StopAsyncIteration:
+            return it, None
+        return it, first
+
+    async def stream(
+        self, prompt: str, *, model: str | None = None, system: str | None = None
+    ) -> AsyncIterator[str]:
+        # 首 chunk 之前可重试/降级；之后（下面 async for）的异常直接上抛，由调用方处理
+        (it, first), used, used_model = await self._call(
+            model, lambda c, m: c._open_stream(prompt, m, system)
+        )
+        if first is not None:
+            for tok in _chunk_text(used, used_model, first):
+                yield tok
+        async for chunk in it:
+            for tok in _chunk_text(used, used_model, chunk):
+                yield tok
+
+    async def _structured_once(self, instruction: str, model: str | None) -> Any:
+        import litellm
+
+        extra = self._timeout_kwargs()
+        timeout = float(settings.llm_timeout)
+
+        async def once() -> Any:
+            coro = litellm.acompletion(
+                model=self._model(model),
+                messages=[{"role": "user", "content": instruction}],
+                response_format={"type": "json_object"},
+                **extra,
+            )
+            return await asyncio.wait_for(coro, timeout=timeout) if timeout > 0 else await coro
+
+        return await once()
 
     async def structured[T: BaseModel](
         self, prompt: str, schema: type[T], *, model: str | None = None
     ) -> T:
         """用 JSON schema 约束输出，解析为 Pydantic 模型。"""
-        import litellm
-
         instruction = (
             f"{prompt}\n\n只输出严格符合以下 JSON Schema 的 JSON，不要额外文字、不要代码块：\n"
             f"{json.dumps(schema.model_json_schema(), ensure_ascii=False)}"
@@ -157,17 +306,30 @@ class LiteLLMClient:
         with obs.generation(
             f"{obs._context().feature or 'structured'}:json", concrete, instruction
         ) as sink:
-            resp = await litellm.acompletion(
-                model=self._model(model),
-                messages=[{"role": "user", "content": instruction}],
-                response_format={"type": "json_object"},
-                **self._extra(),
+            resp, used, used_model = await self._call(
+                model, lambda c, m: c._structured_once(instruction, m)
             )
-            self._meter(model, resp)
+            used._meter(used_model, resp)
             content = resp.choices[0].message.content or "{}"
             pt, ct = self._tokens(resp)
-            sink(content, pt, ct)
+            sink(content, pt, ct, metadata=_degraded_meta(self, used))
         return schema.model_validate_json(_strip_fence(content))
+
+
+def _chunk_text(client: LiteLLMClient, model: str | None, chunk: Any) -> list[str]:
+    if getattr(chunk, "usage", None):
+        client._meter(model, chunk)
+    choices = getattr(chunk, "choices", None)
+    if choices and choices[0].delta.content:
+        return [choices[0].delta.content]
+    return []
+
+
+def _degraded_meta(owner: LiteLLMClient, used: LiteLLMClient) -> dict[str, Any] | None:
+    """降级时给 langfuse 打标记，便于排查。"""
+    if used is owner:
+        return None
+    return {"degraded": True, "fallback_model": used._label}
 
 
 def _strip_fence(text: str) -> str:

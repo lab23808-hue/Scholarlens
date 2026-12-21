@@ -17,6 +17,12 @@ from pydantic import BaseModel
 from core.adapters.litellm_client import LiteLLMClient
 from core.llm.catalog import ModelSpec, build_catalog, default_cheap_id
 
+# 降级映射：旗舰/外部模型挂了退到网关上的小模型；小模型挂了无可再降（直接报错）
+FALLBACK_TARGETS: dict[str, str] = {
+    "opus": "haiku",
+    "deepseek": "haiku",
+}
+
 
 class MultiGatewayLLM:
     def __init__(
@@ -37,9 +43,14 @@ class MultiGatewayLLM:
                 api_base=spec.api_base,
                 api_key=spec.api_key,
                 protocol=spec.protocol,
+                model_id=mid,
             )
             for mid, spec in self._catalog.items()
         }
+        # T2 降级：按档位把主模型指向备胎（同一客户端对象只降级一轮，不会链式继续降）
+        for mid, target in FALLBACK_TARGETS.items():
+            if mid in self._clients and target in self._clients:
+                self._clients[mid]._fallback = self._clients[target]
 
     def _resolve(self, model: str | None) -> LiteLLMClient:
         mid = model or self._default_id

@@ -44,6 +44,10 @@ export function useChat() {
           finished = true;
           patchMessage(sid, mid, { status: "done", claims: d.claims, trust: d.trust, evidence: d.evidence ?? {} });
         },
+        onError: (message) => {
+          finished = true;
+          patchMessage(sid, mid, { status: "error", error: message });
+        },
       });
       if (!finished) patchMessage(sid, mid, { status: acc ? "done" : "error", error: acc ? undefined : "没有收到回答，请重试" });
     } catch (e) {
