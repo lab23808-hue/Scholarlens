@@ -15,6 +15,12 @@ class Settings(BaseSettings):
     use_db: bool = False  # True=用 Postgres 存储，False=内存（雏形/测试）
     # 缓存
     cache_enabled: bool = False
+    embed_cache_ttl_days: int = 7  # 向量缓存 TTL（天）；0 表示不过期
+    # 限流（T3）：按用户 + 路由的固定窗口；enabled=False 关闭
+    rate_limit_enabled: bool = True
+    rate_limit_query_per_min: int = 10
+    rate_limit_research_per_min: int = 3
+    rate_limit_window_seconds: int = 60
     # Contextual Chunking：入库时为每个 L2 段落生成上下文前缀
     contextual_chunk: bool = True
     contextual_concurrency: int = 5

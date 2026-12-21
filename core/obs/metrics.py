@@ -35,6 +35,10 @@ RETRIEVAL_PATH_ERRORS = Counter(
     "scholarlens_retrieval_path_errors_total", "检索路径失败次数", ["path"]
 )
 
+RATE_LIMIT_REJECTED = Counter(
+    "scholarlens_rate_limit_rejected_total", "被限流拒绝的请求数", ["route"]
+)
+
 
 def record_retrieval_path_error(path: str) -> None:
     RETRIEVAL_PATH_ERRORS.labels(path=path).inc()
@@ -53,3 +57,7 @@ def record_llm_retry(model: str, reason: str) -> None:
 
 def record_llm_fallback(from_model: str, to_model: str) -> None:
     LLM_FALLBACKS.labels(from_model=from_model, to_model=to_model).inc()
+
+
+def record_rate_limit_rejected(route: str) -> None:
+    RATE_LIMIT_REJECTED.labels(route=route).inc()

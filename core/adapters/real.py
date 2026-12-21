@@ -105,5 +105,8 @@ def _embedder() -> Embedder:
         from core.adapters.cached_embedder import CachedEmbedder
         from core.cache.redis_cache import RedisCache
 
-        return CachedEmbedder(base, RedisCache(), model_tag=settings.embedding_model)
+        ttl = settings.embed_cache_ttl_days * 86400 if settings.embed_cache_ttl_days > 0 else None
+        return CachedEmbedder(
+            base, RedisCache(), model_tag=settings.embedding_model, ttl_seconds=ttl
+        )
     return base

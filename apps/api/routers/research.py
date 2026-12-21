@@ -9,7 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from apps.api.deps import get_billing, get_container, get_graph_runner, get_user
+from apps.api.deps import (
+    enforce_rate_limit,
+    get_billing,
+    get_container,
+    get_graph_runner,
+    get_user,
+)
 from core.billing.plans import ACTION_RESEARCH
 from core.billing.service import BillingService, ModelNotAllowed, QuotaExceeded
 from core.container import Container
@@ -33,6 +39,7 @@ async def research(
     user: str = Depends(get_user),
     billing: BillingService = Depends(get_billing),
 ) -> EventSourceResponse:
+    await enforce_rate_limit(user, "/research")
     try:
         await billing.check_model(user, req.model)
         await billing.check_quota(user, ACTION_RESEARCH)
@@ -86,6 +93,7 @@ async def make_plan(
     runner=Depends(get_graph_runner),
 ) -> dict:
     """深度研究第一步：生成研究计划并在此暂停，交给用户编辑（human-in-the-loop）。"""
+    await enforce_rate_limit(user, "/research")
     try:
         await billing.check_model(user, req.model)
         await billing.check_quota(user, ACTION_RESEARCH)
@@ -112,6 +120,7 @@ async def resume(
     runner=Depends(get_graph_runner),
 ) -> EventSourceResponse:
     """用户确认/编辑计划后从断点继续，SSE 推送过程与最终综述。"""
+    await enforce_rate_limit(user, "/research/resume")
 
     async def gen():
         acc = usage.start()

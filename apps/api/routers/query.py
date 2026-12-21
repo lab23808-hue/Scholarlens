@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from apps.api.deps import get_billing, get_container, get_user
+from apps.api.deps import enforce_rate_limit, get_billing, get_container, get_user
 from core.billing.plans import ACTION_QUERY
 from core.billing.service import BillingService, ModelNotAllowed, QuotaExceeded
 from core.container import Container
@@ -31,6 +31,7 @@ async def query(
     user: str = Depends(get_user),
     billing: BillingService = Depends(get_billing),
 ) -> EventSourceResponse:
+    await enforce_rate_limit(user, "/query")
     try:
         await billing.check_model(user, req.model)
         await billing.check_quota(user, ACTION_QUERY)

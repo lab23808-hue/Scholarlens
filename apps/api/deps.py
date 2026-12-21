@@ -88,6 +88,42 @@ async def get_user(authorization: str = Header(default="")) -> str:
         raise HTTPException(401, str(e)) from e
 
 
+# --- 限流（T3）---
+from core.cache.rate_limit import InMemoryRateLimiter, RateLimiter, RedisRateLimiter  # noqa: E402
+from core.obs.metrics import record_rate_limit_rejected  # noqa: E402
+
+
+@lru_cache
+def get_rate_limiter() -> RateLimiter:
+    """限流器单例：有 Postgres/Redis 的部署（SL_USE_DB=true）用 Redis，本地/测试用内存。"""
+    if settings.use_db:
+        return RedisRateLimiter(settings.redis_url)
+    return InMemoryRateLimiter()
+
+
+def _limit_for(route: str) -> int:
+    if route == "/query":
+        return settings.rate_limit_query_per_min
+    return settings.rate_limit_research_per_min
+
+
+async def enforce_rate_limit(user: str, route: str) -> None:
+    """按用户 + 路由的固定窗口限流；超限抛 429 并带 Retry-After（T3）。"""
+    if not settings.rate_limit_enabled:
+        return
+    limit = _limit_for(route)
+    decision = await get_rate_limiter().hit(
+        f"{route}:{user}", limit, settings.rate_limit_window_seconds
+    )
+    if not decision.allowed:
+        record_rate_limit_rejected(route)
+        raise HTTPException(
+            429,
+            "请求过于频繁，请稍后再试",
+            headers={"Retry-After": str(decision.retry_after)},
+        )
+
+
 @lru_cache
 def get_graph_runner():
     """深度研究的 LangGraph 驱动器单例（保留 human-in-the-loop 的 thread 状态）。"""
