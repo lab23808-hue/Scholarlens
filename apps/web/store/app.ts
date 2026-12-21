@@ -1,10 +1,38 @@
 "use client";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import type { AssistantMessage, Message, Mode, Session } from "@/lib/types";
 import { uid } from "@/lib/utils";
 
 const MAX_SESSIONS = 40;
+
+/**
+ * localStorage 写入节流（尾部合并）：流式回答时每个 token 都会触发 store 更新，
+ * 直接同步写 localStorage 会把整份 sessions（含证据全文，几十 KB/条）反复 stringify，
+ * 阻塞主线程导致回答卡顿。这里把写入合并成最多每 400ms 一次，最终状态不丢。
+ */
+function throttledStorage(delay = 400): StateStorage {
+  const pending = new Map<string, string>();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    for (const [k, v] of pending) {
+      try { localStorage.setItem(k, v); } catch { /* 配额满时放弃本次写入 */ }
+    }
+    pending.clear();
+  };
+  return {
+    getItem: (name) => (typeof window === "undefined" ? null : localStorage.getItem(name)),
+    setItem: (name, value) => {
+      pending.set(name, value);
+      if (timer == null) timer = setTimeout(flush, delay);
+    },
+    removeItem: (name) => {
+      pending.delete(name);
+      if (typeof window !== "undefined") localStorage.removeItem(name);
+    },
+  };
+}
 
 /** 右侧面板：要么看某条回答的证据，要么读某篇论文。 */
 export type Panel =
@@ -112,6 +140,7 @@ export const useApp = create<AppState>()(
     {
       name: "scholarlens",
       version: 1,
+      storage: createJSONStorage(() => throttledStorage()),
       partialize: (s) => ({
         sessions: s.sessions, currentId: s.currentId, mode: s.mode, model: s.model,
         collection: s.collection, theme: s.theme, sidebarOpen: s.sidebarOpen,

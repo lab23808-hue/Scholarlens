@@ -37,19 +37,32 @@ export function useChat() {
     try {
       let acc = "";
       let finished = false;
+      // token 批量合并：服务端 1 秒能吐几百个 token，逐个 setState 会让整段 Markdown+KaTeX 每 token
+      // 重渲染一次、主线程被占满（表现为中途卡死几十秒）。这里最多每 60ms 刷新一次文本。
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+      const flushText = () => {
+        flushTimer = null;
+        patchMessage(sid, mid, { text: acc });
+      };
       await askQuestion(question, {
         collection, model, signal: ac.signal,
-        onToken: (t) => { acc += t; patchMessage(sid, mid, { text: acc }); },
+        onToken: (t) => {
+          acc += t;
+          if (flushTimer == null) flushTimer = setTimeout(flushText, 60);
+        },
         onDone: (d) => {
           finished = true;
-          patchMessage(sid, mid, { status: "done", claims: d.claims, trust: d.trust, evidence: d.evidence ?? {} });
+          if (flushTimer != null) { clearTimeout(flushTimer); flushTimer = null; }
+          patchMessage(sid, mid, { status: "done", text: acc, claims: d.claims, trust: d.trust, evidence: d.evidence ?? {} });
         },
         onError: (message) => {
           finished = true;
-          patchMessage(sid, mid, { status: "error", error: message });
+          if (flushTimer != null) { clearTimeout(flushTimer); flushTimer = null; }
+          patchMessage(sid, mid, { status: "error", text: acc, error: message });
         },
       });
-      if (!finished) patchMessage(sid, mid, { status: acc ? "done" : "error", error: acc ? undefined : "没有收到回答，请重试" });
+      if (flushTimer != null) { clearTimeout(flushTimer); flushTimer = null; }
+      if (!finished) patchMessage(sid, mid, { status: acc ? "done" : "error", text: acc, error: acc ? undefined : "没有收到回答，请重试" });
     } catch (e) {
       fail(sid, mid, e);
     } finally {
