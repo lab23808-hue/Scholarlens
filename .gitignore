@@ -86,3 +86,8 @@ docs/rag_mvp_plan.html
 eval/docs/*
 !eval/docs/RAG评测总结报告.html
 !eval/docs/RAG评测期间文件改动清单.html
+
+# 个人求职材料与升级计划（仅本地，不进 git；用户 2026-12-21）
+resume_work/
+docs/项目升级计划.html
+docs/新项目简述.html
