@@ -51,6 +51,19 @@ cd apps/web && npm install && npm run dev     # 界面 → http://localhost:3000
 
 ## 真实部署（云 API，无需 GPU）
 
+### 方式一：Docker Compose 一键启动（推荐）
+
+```bash
+cp deploy/.env.compose.example .env    # 填好模型、向量化、MinerU 的 key
+# 补上 SL_LLM_API_BASE / SL_LLM_API_KEY 等，见下方「关键配置」
+docker compose -f deploy/docker-compose.yml up -d --build
+# 界面 http://localhost:3000 · 健康检查 http://localhost:8000/health
+```
+
+一条命令起 PostgreSQL、Qdrant、Neo4j、对象存储、Redis 与 api / worker / web，详见 [`deploy/README.md`](deploy/README.md)。
+
+### 方式二：本机开发模式
+
 本机只跑数据库 + API + 前端，AI 能力全部走云：
 
 ```bash
@@ -62,7 +75,7 @@ cp .env.example .env                                # 按下表填 key
 
 # 3. 启动
 export SL_USE_REAL_ADAPTERS=1 SL_USE_DB=1 SL_CACHE_ENABLED=1
-uv run uvicorn apps.api.main:app --reload
+uv run uvicorn apps.api.main:app --reload   # Windows 连 Postgres 时报 InterfaceError 时改用 uv run python scripts/run_api.py
 uv run celery -A apps.worker.celery_app worker -l info   # 异步解析（另开终端）
 cd apps/web && npm run dev
 ```
@@ -146,7 +159,7 @@ curl -X POST localhost:8000/billing/checkout \
   回答里的数字角标可点击，右侧会打开证据原文并在 PDF 上高亮对应位置；回答下方显示引用校验结果。
 - **深度研究**：先给出研究计划，可增删改子问题，确认后执行；完成后可展开查看研究过程。
 - **文献库**：按文献库分组浏览、搜索、导入 PDF；点击论文可阅读原文、查看引用关系。
-- 左下角显示当前套餐与用量，账户菜单里可切换浅色 / 深色。对话记录保存在浏览器本地。
+- 左下角显示当前套餐与用量，账户菜单里可切换浅色 / 深色。对话记录持久化在服务端（T4 多轮会话），刷新或换设备后仍可查看。
 
 后端不在本机 8000 端口时，启动前端前设置 `SL_API_URL`（如 `SL_API_URL=http://10.0.0.5:8000 npm run dev`）。
 
@@ -180,8 +193,9 @@ scholarlens/
 │   ├── db/ cache/      Postgres 存储、Redis 缓存
 │   └── obs/            Langfuse 可观测
 ├── eval/          指标、消融矩阵、评测 runner
-├── deploy/        docker-compose
-└── tests/         118 个单测
+├── deploy/        docker-compose 与 Dockerfile
+├── scripts/       辅助脚本（run_api.py 等）
+└── tests/         353 个单测
 ```
 
 ---
@@ -189,7 +203,7 @@ scholarlens/
 ## 测试
 
 ```bash
-uv run pytest -q          # 118 个测试，全部用内存实现，无需外部服务
+uv run pytest -q          # 353 个测试，全部用内存实现，无需外部服务
 ```
 
 核心业务逻辑（检索、索引、引用校验、研究 Agent、计费、存储、缓存）均有单测覆盖；

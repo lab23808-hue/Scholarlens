@@ -143,7 +143,7 @@ WHERE a.id > b.id
 
 ## 4. Windows 下的 API 启动入口
 
-`run_api.py` 用显式的 `SelectorEventLoop` 启动 uvicorn。
+`scripts/run_api.py` 用显式的 `SelectorEventLoop` 启动 uvicorn。
 
 为什么需要它：
 
@@ -156,7 +156,7 @@ WHERE a.id > b.id
 使用方式（在项目根目录）：
 
 ```
-uv run python run_api.py
+uv run python scripts/run_api.py
 ```
 
 环境变量需要在同一个终端里设置，例如：
@@ -223,7 +223,7 @@ API：
 - `.env.example`
 - `.gitignore`
 - `apps/web/package-lock.json`
-- `run_api.py`
+- `scripts/run_api.py`
 
 仅本地保留（已被 `.gitignore` 排除，不提交）：
 

@@ -1,6 +1,6 @@
 # eval：RAG 评测代码
 
-评测怎么做、结论是什么，见 `eval/docs/RAG评测总结报告.html`；业务代码改了什么，见 `eval/docs/RAG评测期间文件改动清单.html`。本页只说明每个目录、每个文件是干什么的。
+评测怎么做、结论是什么，见 `eval/docs/RAG评测总结报告.html`；业务代码改了什么，见 `eval/docs/RAG评测总结报告.html`。本页只说明每个目录、每个文件是干什么的。
 
 所有命令都在仓库根目录执行，形如 `uv run python -m eval.<目录>.<文件名>`。
 

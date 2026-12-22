@@ -53,4 +53,4 @@ docker compose -f deploy/docker-compose.yml down -v
 - **数据库表与 Qdrant collection**：api 启动时自动建表（`SL_USE_DB=true`）；首次入库新论文时按需创建 collection。
 - **首次构建慢或失败**：多为拉取 PyPI / npm / 基础镜像慢；可给 Docker 配置镜像加速，或给 `ghcr.io/astral-sh/uv` 换可达的镜像源。
 - **neo4j 启动较慢**：api 与 worker 会等它健康后再启动（`start_period: 40s`），首次 `up` 看到 api 稍晚出现属正常。
-- 本地不用 Docker 的开发方式（`make infra` + `uv run python run_api.py` + `npm run dev`）仍然可用，见 `docs/LOCAL_SETUP.md`。
+- 本地不用 Docker 的开发方式（`make infra` + `uv run python scripts/run_api.py` + `npm run dev`）仍然可用，见 `docs/LOCAL_SETUP.md`。

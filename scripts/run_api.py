@@ -13,7 +13,7 @@ uvicorn 会自己创建事件循环，外部设置 event loop policy 来不及�
 启动方式（在项目根目录，先在终端设置三个环境变量：
 SL_USE_REAL_ADAPTERS=1、SL_USE_DB=1、SL_CACHE_ENABLED=1）：
 
-    uv run python run_api.py
+    uv run python scripts/run_api.py
 
 注意：
 - 不带热重载，适合上传/解析这类不能中途重启的场景。
@@ -22,8 +22,15 @@ SL_USE_REAL_ADAPTERS=1、SL_USE_DB=1、SL_CACHE_ENABLED=1）：
 
 import asyncio
 import selectors
+import sys
+from pathlib import Path
 
 import uvicorn
+
+# 以 scripts/run_api.py 启动时，把仓库根目录加入 sys.path，保证能导入 apps.api.main
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 def main() -> None:
