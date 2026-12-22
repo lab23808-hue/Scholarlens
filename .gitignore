@@ -92,3 +92,7 @@ resume_work/
 docs/升级日志/
 docs/新项目简述.html
 .claude/
+
+# OpenSpec：只保留初始化结果 config.yaml；change 产物与规格是本地文档，不进 git（用户 2026-12-22）
+openspec/*
+!openspec/config.yaml
