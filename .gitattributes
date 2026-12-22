@@ -1,0 +1,9 @@
+# 文本文件统一 LF 换行（避免 Windows 上提交时被转成 CRLF）
+* text=auto eol=lf
+
+# 二进制文件不做换行转换
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
