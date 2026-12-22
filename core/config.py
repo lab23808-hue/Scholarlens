@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     llm_max_retries: int = 3  # 可重试错误（429/5xx/超时）的最多重试次数
     llm_retry_backoff: float = 0.5  # 退避基数（秒）：min(backoff * 2**attempt, 8)
 
+    # --- 多轮会话（T4）：会话持久化、追问改写、历史注入 ---
+    multi_turn_enabled: bool = True  # False 时跳过追问改写（历史仍注入）
+    rewrite_max_turns: int = 3  # 追问改写只看最近几轮
+    history_budget_tokens: int = 1500  # 历史注入生成 prompt 的 token 配额
+
     # --- 向量化 / 重排（硅基流动 API，无需 GPU；key 写在 .env）---
     embedding_model: str = "BAAI/bge-m3"
     reranker_model: str = "BAAI/bge-reranker-v2-m3"

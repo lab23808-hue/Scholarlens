@@ -28,6 +28,38 @@ export interface QADone {
   trust: number;
   claims: Claim[];
   evidence?: Record<string, Evidence>;
+  // T4：带 conversation_id 的请求会回传这些字段
+  conversation_id?: string;
+  message_id?: string | null;
+  rewritten_question?: string;
+  history_tokens?: number;
+}
+
+/** 服务端会话（T4） */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StoredCitations {
+  claims?: Claim[];
+  evidence?: Record<string, Evidence>;
+  refused?: boolean;
+  interrupted?: boolean;
+  missing_citation?: string[];
+  invalid_citations?: string[];
+}
+
+/** 服务端持久化的消息（T4） */
+export interface StoredMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  trust: number | null;
+  citations: StoredCitations | null;
+  created_at: string;
 }
 
 export interface TraceEvent {
@@ -112,4 +144,6 @@ export interface Session {
   createdAt: number;
   updatedAt: number;
   messages: Message[];
+  /** 服务端会话（T4）；研究模式的历史只在本地，没有这个标记 */
+  remote?: boolean;
 }

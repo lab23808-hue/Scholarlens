@@ -5,17 +5,24 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from core.auth.users import BadCredentials, DuplicateUser, _hash
 from core.billing.orders import Order
 from core.db import schema
+from core.memory.conversation import (
+    DEFAULT_TITLE,
+    Conversation,
+    StoredMessage,
+)
 
 
 class SqlUserStore:
@@ -198,3 +205,142 @@ class SqlOrderStore:
                 .values(status="paid")
             )
         return await self.get(order_id)
+
+
+class SqlConversationStore:
+    """会话与消息的 SQL 实现（与 InMemoryConversationStore 行为一致）。"""
+
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def create(self, user_id: str, title: str | None = None) -> Conversation:
+        now = datetime.now(UTC)
+        cid = uuid.uuid4().hex[:32]
+        name = (title or DEFAULT_TITLE).strip() or DEFAULT_TITLE
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                insert(schema.conversations).values(
+                    id=cid, user_id=user_id, title=name, created_at=now, updated_at=now
+                )
+            )
+        return Conversation(id=cid, user_id=user_id, title=name, created_at=now, updated_at=now)
+
+    async def list_conversations(self, user_id: str) -> list[Conversation]:
+        t = schema.conversations
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    select(t.c.id, t.c.user_id, t.c.title, t.c.created_at, t.c.updated_at)
+                    .where(t.c.user_id == user_id)
+                    .order_by(t.c.updated_at.desc(), t.c.created_at.desc())
+                )
+            ).all()
+        return [
+            Conversation(
+                id=str(r.id), user_id=str(r.user_id), title=str(r.title),
+                created_at=_aware(r.created_at), updated_at=_aware(r.updated_at),
+            )
+            for r in rows
+        ]
+
+    async def get(self, conversation_id: str, user_id: str) -> Conversation | None:
+        t = schema.conversations
+        async with self._engine.connect() as conn:
+            r = (
+                await conn.execute(
+                    select(t.c.id, t.c.user_id, t.c.title, t.c.created_at, t.c.updated_at).where(
+                        t.c.id == conversation_id, t.c.user_id == user_id
+                    )
+                )
+            ).first()
+        if r is None:
+            return None
+        return Conversation(
+            id=str(r.id), user_id=str(r.user_id), title=str(r.title),
+            created_at=_aware(r.created_at), updated_at=_aware(r.updated_at),
+        )
+
+    async def rename(self, conversation_id: str, user_id: str, title: str) -> bool:
+        t = schema.conversations
+        async with self._engine.begin() as conn:
+            res = await conn.execute(
+                update(t)
+                .where(t.c.id == conversation_id, t.c.user_id == user_id)
+                .values(title=title, updated_at=datetime.now(UTC))
+            )
+        return bool(res.rowcount)
+
+    async def delete(self, conversation_id: str, user_id: str) -> bool:
+        t = schema.conversations
+        async with self._engine.begin() as conn:
+            res = await conn.execute(
+                sa_delete(t).where(t.c.id == conversation_id, t.c.user_id == user_id)
+            )
+            msg_t = schema.messages
+            await conn.execute(
+                sa_delete(msg_t).where(msg_t.c.conversation_id == conversation_id)
+            )
+        return bool(res.rowcount)
+
+    async def add_message(
+        self,
+        conversation_id: str,
+        role: str,
+        content: str,
+        *,
+        trust: float | None = None,
+        citations: dict[str, Any] | None = None,
+    ) -> StoredMessage:
+        now = datetime.now(UTC)
+        mid = uuid.uuid4().hex[:32]
+        cit = None if citations is None else json.dumps(citations, ensure_ascii=False)
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                insert(schema.messages).values(
+                    id=mid, conversation_id=conversation_id, role=role, content=content,
+                    trust=trust, citations=cit, created_at=now,
+                )
+            )
+            await conn.execute(
+                update(schema.conversations)
+                .where(schema.conversations.c.id == conversation_id)
+                .values(updated_at=now)
+            )
+        return StoredMessage(
+            id=mid, conversation_id=conversation_id, role=role, content=content,
+            trust=trust, citations=citations, created_at=now,
+        )
+
+    async def messages(
+        self, conversation_id: str, *, limit: int | None = None
+    ) -> list[StoredMessage]:
+        m = schema.messages
+        cols = (
+            m.c.id, m.c.conversation_id, m.c.role, m.c.content, m.c.trust, m.c.citations,
+            m.c.created_at,
+        )
+        stmt = select(*cols).where(m.c.conversation_id == conversation_id)
+        if limit:
+            # 先按时间倒序取最近 limit 条，再反转成正序返回
+            stmt = stmt.order_by(m.c.created_at.desc(), m.c.id.desc()).limit(limit)
+        else:
+            stmt = stmt.order_by(m.c.created_at.asc(), m.c.id.asc())
+        async with self._engine.connect() as conn:
+            rows = list((await conn.execute(stmt)).all())
+        if limit:
+            rows.reverse()
+        out = [
+            StoredMessage(
+                id=str(r.id), conversation_id=str(r.conversation_id), role=str(r.role),
+                content=str(r.content), trust=None if r.trust is None else float(r.trust),
+                citations=None if r.citations is None else json.loads(r.citations),
+                created_at=_aware(r.created_at),
+            )
+            for r in rows
+        ]
+        return out
+
+
+def _aware(dt: datetime) -> datetime:
+    """SQLite 读回的时间可能不带时区；统一按 UTC 解释。"""
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)

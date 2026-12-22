@@ -6,7 +6,7 @@ import { stopMessage, useChat } from "@/lib/chat";
 import { usePapers } from "@/lib/hooks";
 import type { AssistantMessage } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useApp, useCurrentSession } from "@/store/app";
+import { syncSessions, useApp, useCurrentSession } from "@/store/app";
 import { Composer } from "@/components/chat/composer";
 import { AssistantBlock, UserBubble } from "@/components/chat/message";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ const EXAMPLES: Record<"qa" | "research", string[]> = {
 
 export default function ChatPage() {
   const session = useCurrentSession();
+  const currentId = useApp((s) => s.currentId);
   const mode = useApp((s) => s.mode);
   const setPlansOpen = useApp((s) => s.setPlansOpen);
   const setUploadOpen = useApp((s) => s.setUploadOpen);
@@ -46,6 +47,12 @@ export default function ChatPage() {
     const el = scrollRef.current;
     if (el) { el.scrollTop = el.scrollHeight; setAtBottom(true); }
   }, [session?.id]);
+
+  // T4：从服务端恢复会话列表；当前会话换了就拉它的消息（本地已有则跳过）
+  useEffect(() => { void syncSessions(); }, []);
+  useEffect(() => {
+    if (currentId) void useApp.getState().loadMessages(currentId);
+  }, [currentId]);
 
   const onSend = (q: string) => { setAtBottom(true); send(q); };
   const composer = (

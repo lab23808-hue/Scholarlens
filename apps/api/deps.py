@@ -130,3 +130,21 @@ def get_graph_runner():
     from core.agent.graph import ResearchGraphRunner
 
     return ResearchGraphRunner(get_container().coordinator)
+
+
+# --- 会话存储（T4）---
+from core.memory.conversation import (  # noqa: E402
+    ConversationStore,
+    InMemoryConversationStore,
+)
+
+
+@lru_cache
+def get_conversations() -> ConversationStore:
+    """会话存储单例：SL_USE_DB=true 用 Postgres，否则进程内内存（与 _build_stores 同一开关）。"""
+    if settings.use_db:
+        from core.db.engine import get_engine
+        from core.db.stores import SqlConversationStore
+
+        return SqlConversationStore(get_engine())
+    return InMemoryConversationStore()

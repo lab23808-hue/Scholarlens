@@ -44,12 +44,12 @@ export async function signIn(mode: "login" | "register", username: string, passw
     throw await readError(r);
   }
   const { access_token } = await r.json();
-  // 对话记录存在本机：换了账号就清掉上一个人的，避免串号
+  // T4 起会话存服务端（按账号隔离）；换账号时只重置本地的当前会话指针，避免看到上一个人的标题
   if (localStorage.getItem(LAST_USER) !== username) {
     try {
       const saved = JSON.parse(localStorage.getItem(STORE) || "null");
       if (saved?.state) {
-        saved.state = { ...saved.state, sessions: [], currentId: null, collection: null, model: null };
+        saved.state = { ...saved.state, currentId: null, collection: null, model: null };
         localStorage.setItem(STORE, JSON.stringify(saved));
       }
     } catch { localStorage.removeItem(STORE); }

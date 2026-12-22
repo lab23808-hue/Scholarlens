@@ -9,7 +9,16 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
-from apps.api.routers import auth, billing, ingest, models, papers, query, research
+from apps.api.routers import (
+    auth,
+    billing,
+    conversations,
+    ingest,
+    models,
+    papers,
+    query,
+    research,
+)
 from apps.api.routers import eval as eval_router
 
 app = FastAPI(title="ScholarLens API", version="0.1.0")
@@ -53,6 +62,7 @@ app.include_router(research.router, prefix="/research", tags=["research"])
 app.include_router(papers.router, prefix="/papers", tags=["papers"])
 app.include_router(models.router, prefix="/models", tags=["models"])
 app.include_router(billing.router, prefix="/billing", tags=["billing"])
+app.include_router(conversations.router, prefix="/conversations", tags=["conversations"])
 app.include_router(eval_router.router, prefix="/eval", tags=["eval"])
 
 

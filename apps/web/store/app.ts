@@ -1,15 +1,16 @@
 "use client";
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
-import type { AssistantMessage, Message, Mode, Session } from "@/lib/types";
-import { uid } from "@/lib/utils";
+import { getMessages, listConversations } from "@/lib/conversations";
+import type {
+  AssistantMessage, ConversationSummary, Message, Mode, Session, StoredMessage,
+} from "@/lib/types";
 
 const MAX_SESSIONS = 40;
 
 /**
- * localStorage 写入节流（尾部合并）：流式回答时每个 token 都会触发 store 更新，
- * 直接同步写 localStorage 会把整份 sessions（含证据全文，几十 KB/条）反复 stringify，
- * 阻塞主线程导致回答卡顿。这里把写入合并成最多每 400ms 一次，最终状态不丢。
+ * localStorage 写入节流（尾部合并）。T4 起消息正文只存在服务端，
+ * 本地只留界面偏好（体积很小），保留节流是为了避免频繁同步写。
  */
 function throttledStorage(delay = 400): StateStorage {
   const pending = new Map<string, string>();
@@ -40,6 +41,38 @@ export type Panel =
   | { kind: "paper"; paperId: string }
   | null;
 
+/** 服务端会话 → 本地 Session（消息在打开时再拉）。 */
+export function toSession(c: ConversationSummary): Session {
+  return {
+    id: c.id, title: c.title, remote: true,
+    createdAt: Date.parse(c.created_at) || Date.now(),
+    updatedAt: Date.parse(c.updated_at) || Date.now(),
+    messages: [],
+  };
+}
+
+/** 服务端消息 → 本地 Message（assistant 的 citations 还原成 claims/evidence）。 */
+export function toMessages(stored: StoredMessage[]): Message[] {
+  const out: Message[] = [];
+  let lastQuestion = "";
+  for (const m of stored) {
+    if (m.role === "user") {
+      lastQuestion = m.content;
+      out.push({ id: m.id, role: "user", text: m.content });
+      continue;
+    }
+    const c = m.citations ?? {};
+    const interrupted = !!c.interrupted;
+    const msg: AssistantMessage = {
+      id: m.id, role: "assistant", mode: "qa", question: lastQuestion, text: m.content,
+      status: interrupted ? "stopped" : "done",
+      claims: c.claims, trust: m.trust ?? undefined, evidence: c.evidence,
+    };
+    out.push(msg);
+  }
+  return out;
+}
+
 interface AppState {
   sessions: Session[];
   currentId: string | null;
@@ -56,9 +89,17 @@ interface AppState {
   openSession: (id: string) => void;
   renameSession: (id: string, title: string) => void;
   deleteSession: (id: string) => void;
-  /** 追加消息；没有当前会话时新建一个。返回会话 id。 */
+  /** 追加消息；没有当前会话时新建一个本地会话。返回会话 id。 */
   append: (msgs: Message[], title?: string) => string;
   patchMessage: (sessionId: string, messageId: string, patch: Partial<AssistantMessage> | ((m: AssistantMessage) => Partial<AssistantMessage>)) => void;
+  /** 用服务端列表替换本地会话（保留本地尚未落库的研究会话）。 */
+  hydrateSessions: (list: ConversationSummary[]) => void;
+  /** 把本地临时消息 id 换成服务端返回的 id。 */
+  rekeyMessage: (sessionId: string, oldId: string, newId: string) => void;
+  /** 拉取某个服务端会话的消息并写入本地（已有消息则跳过）。 */
+  loadMessages: (id: string) => Promise<void>;
+  /** 新建一个已落库的服务端会话并设为当前。 */
+  addRemoteSession: (c: ConversationSummary) => void;
 
   setMode: (m: Mode) => void;
   setModel: (m: string | null) => void;
@@ -99,7 +140,7 @@ export const useApp = create<AppState>()(
         const now = Date.now();
         let id = get().currentId;
         if (!id || !get().sessions.some((x) => x.id === id)) {
-          id = uid();
+          id = `local-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
           const session: Session = { id, title: title ?? "新对话", createdAt: now, updatedAt: now, messages: msgs };
           set((s) => ({ sessions: [session, ...s.sessions].slice(0, MAX_SESSIONS), currentId: id }));
           return id;
@@ -128,6 +169,50 @@ export const useApp = create<AppState>()(
           ),
         })),
 
+      rekeyMessage: (sessionId, oldId, newId) =>
+        set((s) => ({
+          sessions: s.sessions.map((x) =>
+            x.id !== sessionId
+              ? x
+              : { ...x, messages: x.messages.map((m) => (m.id === oldId ? { ...m, id: newId } : m)) },
+          ),
+        })),
+
+      hydrateSessions: (list) =>
+        set((s) => {
+          const byId = new Map(s.sessions.map((x) => [x.id, x]));
+          const remote = list.map((c) => {
+            const local = byId.get(c.id);
+            const base = toSession(c);
+            return local ? { ...base, messages: local.messages } : base;
+          });
+          const localOnly = s.sessions.filter((x) => !x.remote);
+          const merged = [...remote, ...localOnly]
+            .sort((a, b) => b.updatedAt - a.updatedAt)
+            .slice(0, MAX_SESSIONS);
+          return { sessions: merged };
+        }),
+
+      loadMessages: async (id) => {
+        const cur = get().sessions.find((x) => x.id === id);
+        if (!cur || !cur.remote || cur.messages.length > 0) return;
+        try {
+          const stored = await getMessages(id);
+          useApp.setState((s) => ({
+            sessions: s.sessions.map((x) =>
+              x.id === id && x.messages.length === 0 ? { ...x, messages: toMessages(stored) } : x,
+            ),
+          }));
+        } catch { /* 拉取失败保持空态，可重试 */ }
+      },
+
+      addRemoteSession: (c) =>
+        set((s) => ({
+          sessions: [toSession(c), ...s.sessions.filter((x) => x.id !== c.id)].slice(0, MAX_SESSIONS),
+          currentId: c.id,
+          panel: null,
+        })),
+
       setMode: (mode) => set({ mode }),
       setModel: (model) => set({ model }),
       setCollection: (collection) => set({ collection }),
@@ -139,27 +224,34 @@ export const useApp = create<AppState>()(
     }),
     {
       name: "scholarlens",
-      version: 1,
+      version: 2,
       storage: createJSONStorage(() => throttledStorage()),
+      // v1 把整份 sessions 存在本地；v2 起消息正文只在服务端，本地只留界面偏好
+      migrate: (persisted) => {
+        const p = (persisted ?? {}) as Record<string, unknown>;
+        return {
+          currentId: p.currentId ?? null, mode: p.mode ?? "qa", model: p.model ?? null,
+          collection: p.collection ?? null, theme: p.theme ?? "light",
+          sidebarOpen: p.sidebarOpen ?? true,
+        } as unknown as AppState;
+      },
       partialize: (s) => ({
-        sessions: s.sessions, currentId: s.currentId, mode: s.mode, model: s.model,
+        currentId: s.currentId, mode: s.mode, model: s.model,
         collection: s.collection, theme: s.theme, sidebarOpen: s.sidebarOpen,
       }),
-      // 刷新后不可能还在生成：把中断的回答标成"已停止"，避免永远转圈
-      onRehydrateStorage: () => (state) => {
-        if (!state) return;
-        state.sessions = state.sessions.map((x) => ({
-          ...x,
-          messages: x.messages.map((m) =>
-            m.role === "assistant" && ["planning", "running", "streaming"].includes(m.status)
-              ? { ...m, status: "stopped" as const }
-              : m,
-          ),
-        }));
-      },
     },
   ),
 );
 
 export const useCurrentSession = () =>
   useApp((s) => s.sessions.find((x) => x.id === s.currentId) ?? null);
+
+/** 启动/登录后从服务端恢复会话列表。 */
+export async function syncSessions(): Promise<void> {
+  try {
+    const list = await listConversations();
+    useApp.getState().hydrateSessions(list);
+    const cur = useApp.getState().currentId;
+    if (cur) await useApp.getState().loadMessages(cur);
+  } catch { /* 未登录或网络失败：保持空列表 */ }
+}

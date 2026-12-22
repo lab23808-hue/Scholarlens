@@ -5,6 +5,7 @@ import { useState } from "react";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { BookOpen, ChevronsUpDown, LogOut, MessageSquare, Moon, MoreHorizontal, PanelLeftClose, Pencil, SquarePen, Sun, Trash2 } from "lucide-react";
 import { getUsername, signOut } from "@/lib/auth";
+import { deleteConversation, renameConversation } from "@/lib/conversations";
 import { useBilling, usePapers } from "@/lib/hooks";
 import type { QuotaRow, Session } from "@/lib/types";
 import { cn, relativeDay } from "@/lib/utils";
@@ -58,7 +59,7 @@ export function Sidebar() {
         {sessions.length === 0 ? (
           <div className="px-2.5 py-2 text-[13px] leading-relaxed text-fg3">
             <MessageSquare size={15} className="mb-1.5" />
-            对话记录会保存在这台设备上，方便回头查看。
+            问答记录会保存在账号里，换设备或刷新后也能继续追问。
           </div>
         ) : (
           groups.map(([label, list]) => (
@@ -84,13 +85,25 @@ function SessionRow({ s, active, onOpen }: { s: Session; active: boolean; onOpen
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
 
+  // 服务端会话：先改服务端，成功再改本地；失败保持原样。研究模式会话只在本地。
+  const doRename = async (title: string) => {
+    if (!s.remote) { renameSession(s.id, title); return; }
+    try { await renameConversation(s.id, title); renameSession(s.id, title); } catch { /* 保持原标题 */ }
+  };
+  const doDelete = async () => {
+    if (s.remote) {
+      try { await deleteConversation(s.id); } catch { setConfirming(false); return; }
+    }
+    deleteSession(s.id);
+  };
+
   if (editing) {
     return (
       <input
         autoFocus
         defaultValue={s.title}
         aria-label="重命名对话"
-        onBlur={(e) => { renameSession(s.id, e.target.value.trim() || s.title); setEditing(false); }}
+        onBlur={(e) => { const t = e.target.value.trim(); if (t && t !== s.title) void doRename(t); setEditing(false); }}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") setEditing(false);
@@ -110,7 +123,7 @@ function SessionRow({ s, active, onOpen }: { s: Session; active: boolean; onOpen
           <Menu.Content align="start" sideOffset={4} className={menuCls}>
             <Menu.Item className={itemCls} onSelect={() => setEditing(true)}><Pencil size={14} /> 重命名</Menu.Item>
             <Menu.Item className={cn(itemCls, "text-bad")}
-              onSelect={(e) => { if (!confirming) { e.preventDefault(); setConfirming(true); } else deleteSession(s.id); }}>
+              onSelect={(e) => { if (!confirming) { e.preventDefault(); setConfirming(true); } else void doDelete(); }}>
               <Trash2 size={14} /> {confirming ? "再点一次确认删除" : "删除"}
             </Menu.Item>
           </Menu.Content>

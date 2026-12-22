@@ -14,6 +14,7 @@ from core.config import settings
 from core.index.indexer import Chunker, Indexer
 from core.index.registry import InMemoryPaperRegistry, PaperRegistry
 from core.index.table_extractor import TableExtractor
+from core.memory.rewrite import QueryRewriter
 from core.ports import (
     BlobStore,
     ElementStore,
@@ -132,9 +133,11 @@ def build_container(
         context_model=small_model,
         small_model=small_model,
     )
+    # T4：追问改写用便宜模型（structured，共享同一个 llm 端口）
+    rewriter = QueryRewriter(llm, model=small_model or None)
     qa = QAService(
         llm=llm, retriever=retriever, verifier=verifier, model=strong_model,
-        pipeline=pipeline, count_tokens=count_tokens,
+        pipeline=pipeline, count_tokens=count_tokens, rewriter=rewriter,
     )  # fmt: skip
     coordinator = ResearchCoordinator(
         llm=llm,

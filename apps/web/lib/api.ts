@@ -16,14 +16,24 @@ const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-type Scope = { collection?: string | null; model?: string | null; signal?: AbortSignal };
+type Scope = {
+  collection?: string | null;
+  model?: string | null;
+  conversationId?: string | null;
+  signal?: AbortSignal;
+};
 
 /** 快速问答：回调逐 token，结束时回调一次 done（含引用校验与证据）。 */
 export async function askQuestion(
   question: string,
   opts: Scope & { onToken: (t: string) => void; onDone: (d: QADone) => void; onError?: (msg: string, code?: string) => void },
 ): Promise<void> {
-  const body = { question, collection: opts.collection ?? undefined, model: opts.model ?? undefined };
+  const body = {
+    question,
+    collection: opts.collection ?? undefined,
+    model: opts.model ?? undefined,
+    conversation_id: opts.conversationId ?? undefined,
+  };
   for await (const ev of streamSSE("/api/query", { ...post(body), signal: opts.signal })) {
     if (ev.event === "token") opts.onToken(ev.data);
     else if (ev.event === "done") opts.onDone(JSON.parse(ev.data) as QADone);

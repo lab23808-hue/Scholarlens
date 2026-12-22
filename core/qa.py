@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from core.config import settings
 from core.domain import Evidence, Query, VerifiedAnswer
 from core.llm import prompts
 from core.llm.catalog import prompt_model
+from core.memory.rewrite import QueryRewriter
 from core.ports import LLMClient
 from core.retrieval.context import assemble
 from core.retrieval.hybrid import HybridRetriever
@@ -62,6 +63,17 @@ class QAResult:
     top_score: float = 0.0
 
 
+HISTORY_HEADER = "【此前对话（仅用于理解提问，不可作为证据引用）】\n"
+CURRENT_Q_HEADER = "【当前问题】\n"
+
+
+def with_history(prompt: str, history_block: str) -> str:
+    """把历史块放在当前问题之前；无历史时原样返回。"""
+    if not history_block:
+        return prompt
+    return f"{HISTORY_HEADER}{history_block}\n\n{CURRENT_Q_HEADER}{prompt}"
+
+
 def _snapshot_name(question: str) -> str:
     slug = re.sub(r"[^\w]+", "-", question.lower()).strip("-")[:60] or "query"
     return f"data/context/{slug}.html"
@@ -89,8 +101,10 @@ class QAService:
         min_score: float = 0.0,
         pipeline: RetrievalPipeline | None = None,
         count_tokens: Any = None,
+        rewriter: QueryRewriter | None = None,
     ) -> None:
         self._llm = llm
+        self._rewriter = rewriter
         self._retriever = retriever
         self._pipeline = pipeline
         self._verifier = verifier
@@ -100,11 +114,15 @@ class QAService:
         self._count = count_tokens or generation_tokens
 
     async def _prepare(
-        self, question: str, filters: dict[str, Any]
+        self, question: str, filters: dict[str, Any], search_question: str | None = None
     ) -> tuple[dict[str, Evidence], Any]:
-        """检索 + 组装。返回（证据, 上下文包）；旧检索路径返回 (证据, None)。"""
+        """检索 + 组装。返回（证据, 上下文包）；旧检索路径返回 (证据, None)。
+
+        search_question 为改写后的检索用问题（无改写时等于 question）。
+        """
+        search = search_question or question
         if self._pipeline is not None:
-            res = await self._pipeline.retrieve(question, filters)
+            res = await self._pipeline.retrieve(search, filters)
             pack = assemble(
                 res, question, self._pipeline.cfg,
                 titles=self._pipeline.short_names, count=self._count,
@@ -117,11 +135,61 @@ class QAService:
                 )
             return pack.evidence, pack
         assert self._retriever is not None
-        intent = classify_rule(question)
-        hits = await self._retriever.retrieve(Query(text=question, intent=intent, filters=filters))
+        intent = classify_rule(search)
+        hits = await self._retriever.retrieve(Query(text=search, intent=intent, filters=filters))
         # 低于分数阈值的证据视为不相关（证据不足 → 拒答，不编造）
         hits = [h for h in hits if h.score > self._min_score]
         return {eid: ev for eid, ev in enumerate_evidence(hits)}, None
+
+    async def _rewrite(self, question: str, history: Sequence[Any]) -> str:
+        """有历史且有改写器时补全追问；跳过或失败都返回原问题。"""
+        if not history or self._rewriter is None:
+            return question
+        res = await self._rewriter.rewrite(question, history)
+        return res.question or question
+
+    def _history_block(self, history: Sequence[Any] | None) -> tuple[str, int]:
+        """把历史按 token 预算从最近往前装入。返回（历史文本, token 数）。
+
+        只放用户/助手文本，不放证据；超出预算丢弃更旧的消息，最近一条超预算时按前缀截断，
+        保证装入的 token 数不超过 settings.history_budget_tokens。
+        """
+        if not history:
+            return "", 0
+        budget = max(1, settings.history_budget_tokens)
+        lines: list[str] = []
+        used = 0
+        for item in reversed(list(history)):
+            role = str(getattr(item, "role", ""))
+            content = str(getattr(item, "content", "")).strip()
+            if not content:
+                continue
+            prefix = "用户：" if role == "user" else "助手："
+            line = prefix + content
+            cost = int(self._count(line))
+            if used + cost <= budget:
+                lines.append(line)
+                used += cost
+                continue
+            if not lines:
+                # 最近一条就超预算：按字符前缀二分截断到预算内
+                lo, hi = 0, len(content)
+                best = ""
+                while lo <= hi:
+                    mid = (lo + hi) // 2
+                    cand = line[: len(prefix) + mid]
+                    if int(self._count(cand)) <= budget:
+                        best, lo = cand, mid + 1
+                    else:
+                        hi = mid - 1
+                if best:
+                    lines.append(best)
+                    used = int(self._count(best))
+            break
+        if not lines:
+            return "", 0
+        lines.reverse()
+        return "\n".join(lines), used
 
     def _prompt(self, question: str, evidence: dict[str, Evidence], pack: Any) -> tuple[str, str]:
         if pack is not None:
@@ -132,10 +200,16 @@ class QAService:
         )
 
     async def answer(
-        self, question: str, *, filters: dict[str, Any] | None = None, model: str | None = None
+        self,
+        question: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        model: str | None = None,
+        history: Sequence[Any] | None = None,
     ) -> QAResult:
-        """非流式：一次性返回校验后的答案。"""
-        evidence, pack = await self._prepare(question, filters or {})
+        """非流式：一次性返回校验后的答案。history 为多轮历史（ChatTurn 序列，可空）。"""
+        search = await self._rewrite(question, history or [])
+        evidence, pack = await self._prepare(question, filters or {}, search_question=search)
         if pack is not None and pack.refused:
             return QAResult(
                 answer=VerifiedAnswer(answer=prompts.REFUSAL_TEXT, trust=1.0),
@@ -150,8 +224,10 @@ class QAService:
                 answer=VerifiedAnswer(answer=prompts.REFUSAL_TEXT, trust=1.0), evidence={},
                 refused=True,
             )  # fmt: skip
+        block, _ = self._history_block(history)
         prompt, system = self._prompt(question, evidence, pack)
-        draft, _ = await generate(self._llm, prompt, system, model or self._model)
+        draft, _ = await generate(self._llm, with_history(prompt, block), system,
+                                  model or self._model)  # fmt: skip
         verified = await self._verifier.verify(draft, evidence)
         return QAResult(
             answer=verified,
@@ -162,10 +238,20 @@ class QAService:
         )
 
     async def stream(
-        self, question: str, *, filters: dict[str, Any] | None = None, model: str | None = None
+        self,
+        question: str,
+        *,
+        filters: dict[str, Any] | None = None,
+        model: str | None = None,
+        history: Sequence[Any] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """流式：先吐 token，最后吐一次校验结果。供 /query 的 SSE 使用。"""
-        evidence, pack = await self._prepare(question, filters or {})
+        """流式：先吐 token，最后吐一次校验结果。供 /query 的 SSE 使用。
+
+        history 非空时（T4）：先用改写后的问题检索，再把最近历史按预算注入生成 prompt。
+        """
+        search = await self._rewrite(question, history or [])
+        block, history_tokens = self._history_block(history)
+        evidence, pack = await self._prepare(question, filters or {}, search_question=search)
         budget = pack.budget if pack is not None else 0
         top = pack.top_score if pack is not None else 0.0
         if (pack is not None and pack.refused) or len(evidence) < self._min_evidence:
@@ -175,11 +261,13 @@ class QAService:
                 "data": {
                     "trust": 1.0, "claims": [], "refused": True, "budget": budget,
                     "top_score": top, "refuse_reason": pack.refuse_reason if pack else "",
+                    "rewritten_question": search, "history_tokens": history_tokens,
                 },
             }  # fmt: skip
             return
 
         prompt, system = self._prompt(question, evidence, pack)
+        prompt = with_history(prompt, block)
         parts: list[str] = []
         try:
             async for tok in self._llm.stream(prompt, model=model or self._model, system=system):
@@ -212,5 +300,7 @@ class QAService:
                 "refused": prompts.is_refusal(text),
                 "budget": budget,
                 "top_score": top,
+                "rewritten_question": search,
+                "history_tokens": history_tokens,
             },
         }

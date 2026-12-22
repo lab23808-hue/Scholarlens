@@ -40,6 +40,15 @@ RATE_LIMIT_REJECTED = Counter(
 )
 
 
+CONVERSATION_REWRITES = Counter(
+    "scholarlens_rewrite_total", "追问改写次数", ["changed"]
+)
+
+
+def record_rewrite(changed: bool) -> None:
+    CONVERSATION_REWRITES.labels(changed="true" if changed else "false").inc()
+
+
 def record_retrieval_path_error(path: str) -> None:
     RETRIEVAL_PATH_ERRORS.labels(path=path).inc()
 
